@@ -33,8 +33,8 @@
     state: "menu", levelIndex: 0, player: null, generators: [], items: [], doors: [], enemies: [], particles: [],
     obstacles: [], decor: [], keys: Object.create(null), camera: { x: 0, y: 0 }, time: 0,
     flashlight: null, repair: null, darkness: 12, battery: 100, lowBatteryWarned: false,
-    health: 100, kits: 0, inventory: { batteries: 0, energyCells: 0, keycards: 0, supplies: 0 }, score: 0, restored: 0, lastDamage: 0,
-    toastTimeout: null, tutorialStep: 0, tutorialMoved: 0, lastFrame: 0, shake: 0, levelStartScore: 0
+    health: 100, lowHealthWarned: false, kits: 0, inventory: { batteries: 0, energyCells: 0, keycards: 0, supplies: 0 }, score: 0, restored: 0, bonusSummary: null, lastDamage: 0,
+    toastTimeout: null, scoreTimeout: null, tutorialStep: 0, tutorialMoved: 0, lastFrame: 0, shake: 0, levelStartScore: 0
   };
   let audioContext = null;
 
@@ -127,9 +127,9 @@
     game.levelIndex = index;
     const level = LEVELS[index];
     game.state = "playing";
-    game.time = 0; game.darkness = 12; game.battery = 100; game.lowBatteryWarned = false; game.health = 100;
+    game.time = 0; game.darkness = 12; game.battery = 100; game.lowBatteryWarned = false; game.health = 100; game.lowHealthWarned = false;
     game.kits = 0; game.inventory = { batteries: 0, energyCells: 0, keycards: 0, supplies: 0 };
-    game.score = 0; game.restored = 0; game.lastDamage = 0;
+    game.score = 0; game.restored = 0; game.bonusSummary = null; game.lastDamage = 0;
     game.repair = null;
     game.keys = Object.create(null);
     game.tutorialStep = level.tutorial ? 0 : 4;
@@ -363,6 +363,10 @@
         if (settings.shake) game.shake = 4;
         burst(game.player.x, game.player.y, "#ff7188", 5);
         showToast("A shadow found you · keep moving!");
+        if (game.health <= 25 && !game.lowHealthWarned) {
+          game.lowHealthWarned = true;
+          showToast("LOW HEALTH · Find emergency supplies and keep moving");
+        } else if (game.health > 35) game.lowHealthWarned = false;
         if (game.health <= 0) finishLevel(false);
       }
     }
@@ -445,6 +449,7 @@
     if (game.health >= 100 && game.battery >= 100) { showToast("Health and flashlight are already full."); return; }
     game.inventory.supplies--;
     game.health = Math.min(100, game.health + 35);
+    if (game.health > 35) game.lowHealthWarned = false;
     const wasEmpty = game.battery <= 0;
     game.battery = Math.min(100, game.battery + 12);
     if (wasEmpty && game.battery > 0) game.player.lightOn = true;
@@ -609,22 +614,42 @@
     else {
       const level = LEVELS[game.levelIndex];
       const remaining = game.generators.length - game.restored;
-      showToast(`Generator restored · ${remaining} remaining · flashlight recharged`);
+      showToast(`OBJECTIVE COMPLETE · ${game.restored}/${game.generators.length} generators restored · ${remaining} remaining`);
       updateObjective(`${level.objective} · ${remaining} remaining`);
     }
     updateHud();
   }
   function finishLevel(won) {
     if (game.state !== "playing") return;
+    const targetTime = 180 + game.levelIndex * 30;
+    if (won) {
+      const mission = 500 + game.generators.length * 200;
+      const efficiency = Math.max(0, Math.floor((targetTime - game.time) * 2));
+      const exploration = game.inventory.energyCells * 125;
+      const survival = Math.round(game.health * 5);
+      game.bonusSummary = { mission, efficiency, exploration, survival, stars: 1 };
+      if (game.health >= 40 || game.time <= targetTime) game.bonusSummary.stars++;
+      if ((game.health >= 75 && game.time <= targetTime) || (game.inventory.energyCells >= 2 && game.health >= 50)) game.bonusSummary.stars++;
+      game.score += mission + efficiency + exploration + survival;
+      updateObjective(`${game.generators.length}/${game.generators.length} generators restored · mission complete`);
+    } else {
+      game.bonusSummary = { mission: 0, efficiency: 0, exploration: 0, survival: 0, stars: 0 };
+    }
     game.state = won ? "won" : "lost";
     showScreen("result-screen");
     $("result-symbol").textContent = won ? "ϟ" : "!";
-    $("result-eyebrow").textContent = won ? "POWER RESTORED" : "SHIFT TERMINATED";
+    $("result-eyebrow").textContent = won ? "MISSION COMPLETE" : "SHIFT TERMINATED";
     $("result-title").innerHTML = won ? "SECTOR <span>SECURED</span>" : "GAME <span>OVER</span>";
     $("result-message").textContent = won
-      ? `${LEVELS[game.levelIndex].name} is back online. Your light reaches a little farther now.`
+      ? `${LEVELS[game.levelIndex].name} restored · ${game.generators.length}/${game.generators.length} objectives complete in ${formatTime(game.time)}.`
       : "The shadows caught up. Regroup, collect supplies, and try the sector again.";
     $("result-score").textContent = formattedScore(game.score);
+    $("result-mission-bonus").textContent = `+${formattedScore(game.bonusSummary.mission)}`;
+    $("result-efficiency-bonus").textContent = `+${formattedScore(game.bonusSummary.efficiency)}`;
+    $("result-exploration-bonus").textContent = `+${formattedScore(game.bonusSummary.exploration)}`;
+    $("result-survival-bonus").textContent = `+${formattedScore(game.bonusSummary.survival)}`;
+    $("result-stars").textContent = `${"★".repeat(game.bonusSummary.stars)}${"☆".repeat(3 - game.bonusSummary.stars)}`;
+    $("result-stars").setAttribute("aria-label", `${game.bonusSummary.stars} out of 3 stars`);
     const next = $("result-primary");
     if (won) {
       saved.unlocked = Math.max(saved.unlocked, Math.min(9, game.levelIndex + 1));
@@ -644,8 +669,13 @@
     $("hud-level-number").textContent = String(game.levelIndex + 1).padStart(2, "0");
     $("hud-level-name").textContent = level.name.toUpperCase();
     $("timer").textContent = formatTime(game.time);
+    $("timer").setAttribute("aria-label", `Survival time ${formatTime(game.time)}`);
     $("health-value").textContent = `${Math.ceil(game.health)}%`;
     $("battery-value").textContent = `${Math.ceil(game.battery)}%`;
+    const healthLow = game.health <= 25;
+    $("health-meter").classList.toggle("low-health", healthLow);
+    $("health-label").textContent = healthLow ? "LOW HEALTH" : "HEALTH";
+    $("health-value").setAttribute("aria-label", `Health ${Math.ceil(game.health)} percent`);
     const batteryLow = game.battery <= 20;
     $("battery-meter").classList.toggle("low-battery", batteryLow);
     const batteryLabel = game.battery <= 0 ? "EMPTY" : batteryLow ? "LOW BATTERY" : "FLASHLIGHT";
@@ -668,11 +698,24 @@
     $("inventory-health-value").textContent = `${Math.ceil(game.health)}%`;
     $("inventory-light-value").textContent = `${Math.ceil(game.battery)}%`;
     $("generator-count").textContent = `${game.restored} / ${game.generators.length} · ${game.generators.length - game.restored} LEFT`;
-    $("score").textContent = formattedScore(game.score);
+    const scoreText = formattedScore(game.score);
+    const scoreElement = $("score");
+    if (scoreElement.textContent !== scoreText) {
+      scoreElement.textContent = scoreText;
+      scoreElement.classList.remove("score-pop");
+      void scoreElement.offsetWidth;
+      scoreElement.classList.add("score-pop");
+      clearTimeout(game.scoreTimeout);
+      game.scoreTimeout = setTimeout(() => scoreElement.classList.remove("score-pop"), 420);
+    }
     $("health-bar").style.width = `${game.health}%`;
     $("battery-bar").style.width = `${game.battery}%`;
     $("darkness-bar").style.width = `${game.darkness}%`;
     $("threat-bar").style.width = `${threat}%`;
+    const objectiveProgress = game.generators.length ? Math.round(game.restored / game.generators.length * 100) : 0;
+    $("mission-progress-fill").style.width = `${objectiveProgress}%`;
+    $("mission-progress").setAttribute("aria-valuenow", String(objectiveProgress));
+    $("mission-status").textContent = `${game.restored}/${game.generators.length} COMPLETE · ${game.generators.length - game.restored} LEFT`;
     const nearbyItem = game.state === "playing" && game.items.find((item) => distance(game.player, item) < 48);
     const nearbyDoor = game.state === "playing" && game.doors.find((door) => door.locked && distance(game.player, { x: door.x + door.w / 2, y: door.y + door.h / 2 }) < 82);
     const nearbyGenerator = game.state === "playing" && game.generators.some((g) => !g.repaired && distance(game.player, g) < GENERATOR_INTERACT_RADIUS);

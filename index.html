@@ -90,14 +90,21 @@
       <div class="screen hud-screen" id="hud-screen">
         <div class="hud-top">
           <div class="hud-level"><span class="hud-kicker">SECTOR <b id="hud-level-number">01</b></span><strong id="hud-level-name">FIRST SPARK</strong></div>
-          <div class="objective"><span class="objective-icon">◎</span><div><small>CURRENT OBJECTIVE</small><b id="objective-text">Find the repair kit</b></div></div>
-          <div class="hud-timer"><small>TIME</small><b id="timer">00:00</b></div>
+          <div class="objective">
+            <span class="objective-icon" aria-hidden="true">◎</span>
+            <div class="mission-copy">
+              <div class="mission-heading"><small>CURRENT MISSION</small><span id="mission-status">0/1 COMPLETE · 1 LEFT</span></div>
+              <b id="objective-text">Find the repair kit</b>
+              <div class="mission-progress-track" id="mission-progress" role="progressbar" aria-label="Generator objectives completed" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="mission-progress-fill"></i></div>
+            </div>
+          </div>
+          <div class="hud-timer"><small>SURVIVAL TIME</small><b id="timer" aria-label="Survival time 00:00">00:00</b></div>
           <button class="icon-button inventory-button" data-action="inventory" aria-label="Open inventory">▤</button>
           <button class="icon-button pause-button" data-action="pause" aria-label="Pause game">Ⅱ</button>
         </div>
         <div class="hud-bottom">
           <div class="meter-group">
-            <div class="meter"><div class="meter-label"><span>HEALTH</span><b id="health-value">100%</b></div><div class="meter-track"><i id="health-bar" class="health-fill"></i></div></div>
+            <div class="meter" id="health-meter"><div class="meter-label"><span id="health-label">HEALTH</span><b id="health-value" aria-label="Health 100 percent">100%</b></div><div class="meter-track"><i id="health-bar" class="health-fill"></i></div></div>
             <div class="meter" id="battery-meter"><div class="meter-label"><span id="battery-label" aria-live="polite">FLASHLIGHT</span><b id="battery-value">100%</b></div><div class="meter-track"><i id="battery-bar" class="battery-fill"></i></div></div>
             <div class="meter"><div class="meter-label"><span>DARKNESS</span><b id="darkness-value">12%</b></div><div class="meter-track"><i id="darkness-bar" class="darkness-fill"></i></div></div>
             <div class="meter"><div class="meter-label"><span>THREAT ACTIVITY</span><b id="threat-value">LOW</b></div><div class="meter-track"><i id="threat-bar" class="threat-fill"></i></div></div>
@@ -174,10 +181,17 @@
         </div>
       </div>
       <div class="screen modal-screen" id="result-screen">
-        <div class="modal-card">
+        <div class="modal-card result-card">
           <div class="modal-symbol result-symbol" id="result-symbol">ϟ</div><div class="eyebrow" id="result-eyebrow">POWER RESTORED</div><h2 id="result-title">SECTOR <span>SECURED</span></h2>
           <p id="result-message">The lights are back on. One step closer to restoring the station.</p>
+          <div class="star-rating" id="result-stars" aria-label="0 out of 3 stars">☆☆☆</div>
           <div class="result-score"><small>SHIFT SCORE</small><b id="result-score">000000</b></div>
+          <div class="score-breakdown" aria-label="Score bonuses">
+            <span>MISSION COMPLETE <b id="result-mission-bonus">+000000</b></span>
+            <span>EFFICIENCY <b id="result-efficiency-bonus">+000000</b></span>
+            <span>EXPLORATION <b id="result-exploration-bonus">+000000</b></span>
+            <span>SURVIVAL <b id="result-survival-bonus">+000000</b></span>
+          </div>
           <button class="button button-primary" id="result-primary" data-action="next">NEXT SECTOR <span>→</span></button>
           <button class="button button-quiet" data-action="restart">PLAY AGAIN <span>↻</span></button>
           <button class="button button-quiet" data-action="menu">MAIN MENU <span>⌂</span></button>

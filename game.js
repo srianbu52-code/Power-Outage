@@ -12,6 +12,9 @@
   const WORLD = { width: 1600, height: 1000 };
   const PLAYER_RADIUS = 13;
   const GENERATOR_INTERACT_RADIUS = 75;
+  const PLAYER_SPEED = 205;
+  const PLAYER_ACCELERATION = 1500;
+  const PLAYER_DECELERATION = 1800;
   const LEVELS = [
     { name: "First Spark", zone: "CONTROL WING", objective: "Restore the control wing generator", generators: 1, darknessRate: 0.12, enemies: 0, palette: ["#17263a", "#24364b", "#ffc85e"], tutorial: true, description: "A quiet first shift. Learn the basics and bring one generator online." },
     { name: "The Dark Corridor", zone: "NORTH PASSAGE", objective: "Restore 2 corridor generators", generators: 2, darknessRate: 0.2, enemies: 1, palette: ["#182535", "#263447", "#78c5ff"], description: "Long sightlines and your first shadow in the halls." },
@@ -125,6 +128,7 @@
     game.state = "playing";
     game.time = 0; game.darkness = 12; game.battery = 100; game.health = 100;
     game.kits = 0; game.score = 0; game.restored = 0; game.lastDamage = 0;
+    game.keys = Object.create(null);
     game.tutorialStep = level.tutorial ? 0 : 4;
     game.tutorialMoved = 0; game.levelStartScore = 0;
     game.player = { x: 105, y: 120, vx: 0, vy: 0, facing: 0, lightOn: true, walk: 0 };
@@ -195,20 +199,69 @@
     if (length > 0) {
       dx /= length; dy /= length;
       p.facing = Math.atan2(dy, dx);
-      p.walk += dt * 12;
-      game.tutorialMoved += Math.hypot(dx, dy) * dt * 205;
     }
-    const speed = 205;
-    const nextX = clamp(p.x + dx * speed * dt, PLAYER_RADIUS, WORLD.width - PLAYER_RADIUS);
+    recoverPlayerPosition(p);
+    const targetVx = dx * PLAYER_SPEED, targetVy = dy * PLAYER_SPEED;
+    const acceleration = length > 0 ? PLAYER_ACCELERATION : PLAYER_DECELERATION;
+    p.vx = approach(p.vx, targetVx, acceleration * dt);
+    p.vy = approach(p.vy, targetVy, acceleration * dt);
+    const velocity = Math.hypot(p.vx, p.vy);
+    if (velocity > PLAYER_SPEED) {
+      p.vx *= PLAYER_SPEED / velocity;
+      p.vy *= PLAYER_SPEED / velocity;
+    }
+
+    const startX = p.x, startY = p.y;
+    const nextX = clamp(p.x + p.vx * dt, PLAYER_RADIUS, WORLD.width - PLAYER_RADIUS);
     if (!collides(nextX, p.y, PLAYER_RADIUS)) p.x = nextX;
-    const nextY = clamp(p.y + dy * speed * dt, PLAYER_RADIUS, WORLD.height - PLAYER_RADIUS);
+    else p.vx = 0;
+    const nextY = clamp(p.y + p.vy * dt, PLAYER_RADIUS, WORLD.height - PLAYER_RADIUS);
     if (!collides(p.x, nextY, PLAYER_RADIUS)) p.y = nextY;
+    else p.vy = 0;
+    if (p.x === PLAYER_RADIUS || p.x === WORLD.width - PLAYER_RADIUS) p.vx = 0;
+    if (p.y === PLAYER_RADIUS || p.y === WORLD.height - PLAYER_RADIUS) p.vy = 0;
+
+    const moved = Math.hypot(p.x - startX, p.y - startY);
+    const speed = dt > 0 ? moved / dt : 0;
+    if (speed > 2) {
+      p.walk += moved * 0.075;
+      game.tutorialMoved += moved;
+    }
+    if (Math.abs(p.vx) < 0.5) p.vx = 0;
+    if (Math.abs(p.vy) < 0.5) p.vy = 0;
   }
   function collides(x, y, radius) {
-    return game.obstacles.some((o) => {
-      const cx = clamp(x, o.x, o.x + o.w), cy = clamp(y, o.y, o.y + o.h);
-      return Math.hypot(x - cx, y - cy) < radius + 2;
-    });
+    const hitsRect = (rect) => {
+      const closestX = clamp(x, rect.x, rect.x + rect.w);
+      const closestY = clamp(y, rect.y, rect.y + rect.h);
+      return Math.hypot(x - closestX, y - closestY) < radius + 2;
+    };
+    return game.obstacles.some(hitsRect) ||
+      game.generators.some((generator) => hitsRect({ x: generator.x - 23, y: generator.y - 29, w: 46, h: 58 }));
+  }
+  function recoverPlayerPosition(player) {
+    if (!collides(player.x, player.y, PLAYER_RADIUS)) return;
+    for (let distance = 4; distance <= 160; distance += 4) {
+      for (let step = 0; step < 16; step++) {
+        const angle = step * Math.PI / 8;
+        const x = clamp(player.x + Math.cos(angle) * distance, PLAYER_RADIUS, WORLD.width - PLAYER_RADIUS);
+        const y = clamp(player.y + Math.sin(angle) * distance, PLAYER_RADIUS, WORLD.height - PLAYER_RADIUS);
+        if (!collides(x, y, PLAYER_RADIUS)) {
+          player.x = x; player.y = y; player.vx = 0; player.vy = 0;
+          return;
+        }
+      }
+    }
+    player.x = 105; player.y = 120; player.vx = 0; player.vy = 0;
+  }
+  function approach(current, target, delta) {
+    if (current < target) return Math.min(current + delta, target);
+    if (current > target) return Math.max(current - delta, target);
+    return target;
+  }
+  function stopPlayerMotion() {
+    game.keys = Object.create(null);
+    if (game.player) { game.player.vx = 0; game.player.vy = 0; }
   }
   function updateGame(dt) {
     if (game.state !== "playing") return;
@@ -502,13 +555,37 @@
     const p = game.player;
     if (!p) return;
     ctx.save(); ctx.translate(p.x, p.y);
-    ctx.fillStyle = "rgba(0,0,0,.36)"; ctx.beginPath(); ctx.ellipse(0, 12, 11, 5, 0, 0, Math.PI * 2); ctx.fill();
-    const step = Math.sin(p.walk) * 2;
-    ctx.fillStyle = "#3477a8"; roundedRect(-9, -5 + step, 18, 19, 6); ctx.fill();
-    ctx.fillStyle = "#a9e3ff"; ctx.beginPath(); ctx.arc(0, -9, 8, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = "#183451"; ctx.beginPath(); ctx.arc(0, -9, 7, Math.PI, 0); ctx.fill();
-    ctx.fillStyle = "#ffcc67"; ctx.shadowColor = "#ffc957"; ctx.shadowBlur = 11;
-    ctx.beginPath(); ctx.arc(7, -1, 3, 0, Math.PI * 2); ctx.fill();
+    const moving = Math.hypot(p.vx, p.vy) > 8;
+    const stride = moving ? Math.sin(p.walk) * 3 : 0;
+    const bob = moving ? Math.abs(Math.sin(p.walk * 0.5)) * 1.2 : Math.sin(game.time * 2.2) * 0.45;
+    ctx.fillStyle = "rgba(0,0,0,.48)"; ctx.beginPath(); ctx.ellipse(0, 12, 13, 6, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.globalAlpha = .5; ctx.fillStyle = "#66c7ff"; ctx.beginPath(); ctx.arc(0, 0, 21, 0, Math.PI * 2); ctx.fill(); ctx.globalAlpha = 1;
+    ctx.translate(0, -bob);
+    ctx.rotate(p.facing + Math.PI / 2);
+
+    ctx.fillStyle = "#101a29";
+    roundedRect(-8 + stride, 6, 6, 9, 2); ctx.fill();
+    roundedRect(2 - stride, 6, 6, 9, 2); ctx.fill();
+    ctx.fillStyle = "#2f80ad";
+    roundedRect(-9 + stride, 8, 6, 5, 2); ctx.fill();
+    roundedRect(3 - stride, 8, 6, 5, 2); ctx.fill();
+
+    ctx.fillStyle = "#14283d"; roundedRect(-11, -7, 22, 21, 7); ctx.fill();
+    ctx.fillStyle = "#3482b2"; roundedRect(-9, -8, 18, 20, 6); ctx.fill();
+    ctx.strokeStyle = "rgba(190,231,255,.8)"; ctx.lineWidth = 1.4; roundedRect(-9, -8, 18, 20, 6); ctx.stroke();
+    ctx.fillStyle = "#1a3854"; roundedRect(-6, -2, 12, 9, 3); ctx.fill();
+    ctx.fillStyle = "#f4c767"; roundedRect(-2, -1, 4, 6, 1); ctx.fill();
+
+    ctx.fillStyle = "#273b50"; roundedRect(-7, 3, 14, 8, 3); ctx.fill();
+    ctx.strokeStyle = "rgba(136,194,228,.8)"; ctx.lineWidth = 1; roundedRect(-7, 3, 14, 8, 3); ctx.stroke();
+    ctx.fillStyle = "#a9e3ff"; ctx.beginPath(); ctx.arc(0, -11, 8, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = "#e5f7ff"; ctx.lineWidth = 1.5; ctx.stroke();
+    ctx.fillStyle = "#203b58"; ctx.beginPath(); ctx.arc(0, -12, 7, Math.PI, 0); ctx.fill();
+    ctx.fillStyle = "#142b42"; roundedRect(-4, -11, 8, 4, 2); ctx.fill();
+
+    ctx.fillStyle = "#34495b"; roundedRect(5, -12, 4, 10, 2); ctx.fill();
+    ctx.fillStyle = "#ffcf70"; ctx.shadowColor = "#ffc957"; ctx.shadowBlur = 12;
+    ctx.beginPath(); ctx.arc(7, -13, 3, 0, Math.PI * 2); ctx.fill();
     ctx.restore();
   }
   function drawParticles() {
@@ -582,10 +659,10 @@
       case "settings": syncSettings(); showScreen("settings-screen"); break;
       case "menu": game.state = "menu"; showScreen("menu-screen"); break;
       case "pause":
-        if (game.state === "playing") { game.state = "paused"; showScreen("pause-screen"); }
+        if (game.state === "playing") { game.state = "paused"; stopPlayerMotion(); showScreen("pause-screen"); }
         break;
       case "resume":
-        if (game.state === "paused") { game.state = "playing"; showScreen("hud-screen"); }
+        if (game.state === "paused") { stopPlayerMotion(); game.state = "playing"; showScreen("hud-screen"); }
         break;
       case "restart": startLevel(game.levelIndex); break;
       case "next": startLevel(Math.min(game.levelIndex + 1, saved.unlocked)); break;
@@ -623,7 +700,7 @@
     game.keys[event.code] = true;
   });
   document.addEventListener("keyup", (event) => { game.keys[event.code] = false; });
-  window.addEventListener("blur", () => { game.keys = Object.create(null); if (game.state === "playing") handleAction("pause"); });
+  window.addEventListener("blur", () => { stopPlayerMotion(); if (game.state === "playing") handleAction("pause"); });
   window.addEventListener("resize", resizeCanvas);
 
   function frame(timestamp) {

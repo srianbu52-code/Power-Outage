@@ -32,7 +32,7 @@
   const game = {
     state: "menu", levelIndex: 0, player: null, generators: [], items: [], enemies: [], particles: [],
     obstacles: [], decor: [], keys: Object.create(null), camera: { x: 0, y: 0 }, time: 0,
-    flashlight: null, darkness: 12, battery: 100, lowBatteryWarned: false,
+    flashlight: null, repair: null, darkness: 12, battery: 100, lowBatteryWarned: false,
     health: 100, kits: 0, score: 0, restored: 0, lastDamage: 0,
     toastTimeout: null, tutorialStep: 0, tutorialMoved: 0, lastFrame: 0, shake: 0, levelStartScore: 0
   };
@@ -105,7 +105,7 @@
     $("progress-label").textContent = `${saved.completed} / 10 SECTORS RESTORED`;
   }
 
-  function activateAudioHook() {
+  function activateAudioHook(frequency = 440, duration = .12, type = "sine") {
     if (!settings.audio) return;
     try {
       const AudioContext = window.AudioContext || window.webkitAudioContext;
@@ -113,12 +113,12 @@
       audioContext = audioContext || new AudioContext();
       const oscillator = audioContext.createOscillator();
       const gain = audioContext.createGain();
-      oscillator.type = "sine";
-      oscillator.frequency.value = 440;
+      oscillator.type = type;
+      oscillator.frequency.value = frequency;
       gain.gain.setValueAtTime(0.035, audioContext.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, audioContext.currentTime + 0.12);
+      gain.gain.exponentialRampToValueAtTime(0.001, audioContext.currentTime + duration);
       oscillator.connect(gain); gain.connect(audioContext.destination);
-      oscillator.start(); oscillator.stop(audioContext.currentTime + 0.13);
+      oscillator.start(); oscillator.stop(audioContext.currentTime + duration + .01);
     } catch (error) { console.warn("Audio effect unavailable.", error); }
   }
 
@@ -129,6 +129,7 @@
     game.state = "playing";
     game.time = 0; game.darkness = 12; game.battery = 100; game.lowBatteryWarned = false; game.health = 100;
     game.kits = 0; game.score = 0; game.restored = 0; game.lastDamage = 0;
+    game.repair = null;
     game.keys = Object.create(null);
     game.tutorialStep = level.tutorial ? 0 : 4;
     game.tutorialMoved = 0; game.levelStartScore = 0;
@@ -145,7 +146,7 @@
       { x: 1215, y: 740 }, { x: 820, y: 500 }
     ];
     generatorSpots.slice(0, level.generators).forEach((spot, generatorIndex) => {
-      game.generators.push({ ...spot, repaired: false, pulse: Math.random() * Math.PI * 2, id: generatorIndex });
+      game.generators.push({ ...spot, repaired: false, pulse: Math.random() * Math.PI * 2, id: generatorIndex, style: (index + generatorIndex) % 3 });
     });
     const kitSpots = [{ x: 200, y: 155 }, { x: 690, y: 180 }, { x: 1340, y: 340 }, { x: 265, y: 630 }, { x: 940, y: 820 }, { x: 1390, y: 860 }];
     const batterySpots = [{ x: 285, y: 360 }, { x: 875, y: 290 }, { x: 1080, y: 595 }, { x: 585, y: 850 }, { x: 1450, y: 575 }];
@@ -371,6 +372,147 @@
     const generator = game.generators.find((g) => !g.repaired && distance(game.player, g) < GENERATOR_INTERACT_RADIUS);
     if (!generator) { showToast("Move closer to a generator to interact."); return; }
     if (game.kits <= 0) { showToast("No repair kits. Find a glowing blue supply crate."); return; }
+    beginGeneratorRepair(generator);
+  }
+  function makeRepairSequence(generator) {
+    if (game.levelIndex === 0) return [0, 1];
+    if (game.levelIndex === 1) return generator.id === 0 ? [0, 1] : [2, 0, 3];
+    const length = Math.min(5, 2 + Math.floor((game.levelIndex + 1) / 2) + (generator.id % 2));
+    const sequence = [];
+    let seed = (game.levelIndex + 11) * 97 + (generator.id + 3) * 53;
+    while (sequence.length < length) {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      let terminal = (seed >>> 8) % 4;
+      if (sequence.length && sequence[sequence.length - 1] === terminal) terminal = (terminal + 1) % 4;
+      sequence.push(terminal);
+    }
+    return sequence;
+  }
+  function beginGeneratorRepair(generator) {
+    game.repair = {
+      generator,
+      sequence: makeRepairSequence(generator),
+      step: 0,
+      phase: "preview",
+      previewIndex: -1,
+      elapsed: 0,
+      feedback: "Watch the terminals pulse, then repeat the sequence."
+    };
+    game.state = "repairing";
+    showScreen("repair-screen");
+    renderRepair();
+  }
+  function renderRepair() {
+    const repair = game.repair;
+    if (!repair) return;
+    const length = repair.sequence.length;
+    const level = LEVELS[game.levelIndex];
+    $("repair-zone").textContent = `${level.zone} · GENERATOR ${String(repair.generator.id + 1).padStart(2, "0")}`;
+    $("repair-title").innerHTML = game.levelIndex === 0 ? "GUIDED <span>REPAIR</span>" : "CIRCUIT <span>REPAIR</span>";
+    $("repair-copy").textContent = game.levelIndex === 0
+      ? "Easy start: watch the two terminals light up, then repeat them with keys 1 and 2 or click."
+      : `Watch the pulse, then connect ${length} terminals in the same order. Wrong connections replay the sequence.`;
+    const sequence = $("repair-sequence");
+    sequence.replaceChildren();
+    repair.sequence.forEach((terminal, index) => {
+      const step = document.createElement("span");
+      step.textContent = String(index + 1);
+      if (index < repair.step) step.classList.add("is-complete");
+      if (repair.phase === "preview" && index === repair.previewIndex) step.classList.add("is-current");
+      if (repair.phase === "input" && index === repair.step) step.classList.add("is-current");
+      sequence.appendChild(step);
+    });
+    const progress = repair.phase === "restoring" ? 100 : Math.round(repair.step / length * 100);
+    $("repair-progress-fill").style.width = `${progress}%`;
+    $("repair-progress").setAttribute("aria-valuenow", String(progress));
+    $("repair-percent").textContent = `${progress}%`;
+    $("repair-step-label").textContent = repair.phase === "preview"
+      ? "WATCH THE PULSE"
+      : repair.phase === "input"
+        ? `CONNECT STEP ${repair.step + 1} OF ${length}`
+        : repair.phase === "error" ? "CIRCUIT INTERRUPTED" : "RESTORING POWER";
+    const feedback = $("repair-feedback");
+    feedback.textContent = repair.feedback;
+    feedback.className = `repair-feedback${repair.phase === "error" ? " warning" : repair.phase === "restoring" ? " success" : ""}`;
+    document.querySelectorAll(".terminal-button").forEach((button) => {
+      const terminal = Number(button.dataset.terminal);
+      button.disabled = repair.phase !== "input";
+      button.classList.toggle("is-pulsing", repair.phase === "preview" && repair.sequence[repair.previewIndex] === terminal);
+    });
+  }
+  function updateRepair(dt) {
+    const repair = game.repair;
+    if (!repair) return;
+    updateParticles(dt);
+    repair.generator.pulse += dt * 3.2;
+    repair.elapsed += dt;
+    if (repair.phase === "preview") {
+      const previewIndex = Math.floor(repair.elapsed / .58);
+      if (previewIndex >= repair.sequence.length) {
+        repair.phase = "input";
+        repair.previewIndex = -1;
+        repair.elapsed = 0;
+        repair.feedback = "Your turn · match the terminals in order.";
+        renderRepair();
+        const firstTerminal = document.querySelector('.terminal-button[data-terminal="0"]');
+        if (firstTerminal) firstTerminal.focus();
+      } else if (previewIndex !== repair.previewIndex) {
+        repair.previewIndex = previewIndex;
+        renderRepair();
+      }
+    } else if (repair.phase === "error" && repair.elapsed >= .78) {
+      repair.phase = "preview";
+      repair.previewIndex = -1;
+      repair.elapsed = 0;
+      repair.feedback = "Watch the pulse again, then try the sequence.";
+      renderRepair();
+    } else if (repair.phase === "restoring" && repair.elapsed >= .78) {
+      completeGeneratorRepair();
+    }
+  }
+  function chooseTerminal(terminal) {
+    const repair = game.repair;
+    if (game.state !== "repairing" || !repair || repair.phase !== "input") return;
+    const button = document.querySelector(`.terminal-button[data-terminal="${terminal}"]`);
+    if (terminal !== repair.sequence[repair.step]) {
+      repair.phase = "error";
+      repair.step = 0;
+      repair.elapsed = 0;
+      repair.feedback = "Wrong connection! The circuit reset. Watch the pulse and try again.";
+      if (button) {
+        button.classList.add("is-wrong");
+        setTimeout(() => button.classList.remove("is-wrong"), 480);
+      }
+      activateAudioHook(170, .18, "square");
+      renderRepair();
+      return;
+    }
+    repair.step++;
+    repair.elapsed = 0;
+    repair.feedback = repair.step === repair.sequence.length
+      ? "Circuit stable · synchronizing generator..."
+      : `Connection stable · ${repair.step} of ${repair.sequence.length} linked.`;
+    if (button) {
+      button.classList.add("is-correct");
+      setTimeout(() => button.classList.remove("is-correct"), 340);
+    }
+    burst(repair.generator.x, repair.generator.y, "#71ddff", 6);
+    activateAudioHook(520 + terminal * 100, .1);
+    if (repair.step === repair.sequence.length) repair.phase = "restoring";
+    renderRepair();
+  }
+  function cancelGeneratorRepair() {
+    if (game.state !== "repairing") return;
+    game.repair = null;
+    game.state = "playing";
+    showScreen("hud-screen");
+    showToast("Repair canceled · your repair kit was kept");
+    updateHud();
+  }
+  function completeGeneratorRepair() {
+    const repair = game.repair;
+    if (!repair || game.state !== "repairing") return;
+    const generator = repair.generator;
     game.kits--;
     generator.repaired = true;
     game.restored++;
@@ -381,11 +523,15 @@
     game.score += 500 + Math.max(0, Math.floor(1000 - game.time * 2));
     burst(generator.x, generator.y, "#ffce67", 24);
     activateAudioHook();
+    game.repair = null;
+    game.state = "playing";
+    showScreen("hud-screen");
     if (game.restored >= game.generators.length) finishLevel(true);
     else {
       const level = LEVELS[game.levelIndex];
-      showToast(`Generator restored · ${game.generators.length - game.restored} remaining · flashlight recharged`);
-      updateObjective(`${level.objective} · ${game.restored}/${game.generators.length} restored`);
+      const remaining = game.generators.length - game.restored;
+      showToast(`Generator restored · ${remaining} remaining · flashlight recharged`);
+      updateObjective(`${level.objective} · ${remaining} remaining`);
     }
     updateHud();
   }
@@ -431,7 +577,7 @@
     const threat = game.enemies.length ? clamp(Math.round(game.darkness * .7 + game.levelIndex * 4), 0, 100) : Math.floor(game.darkness * .15);
     $("threat-value").textContent = threat < 28 ? "LOW" : threat < 62 ? "ELEVATED" : "HIGH";
     $("kit-count").textContent = String(game.kits);
-    $("generator-count").textContent = `${game.restored} / ${game.generators.length}`;
+    $("generator-count").textContent = `${game.restored} / ${game.generators.length} · ${game.generators.length - game.restored} LEFT`;
     $("score").textContent = formattedScore(game.score);
     $("health-bar").style.width = `${game.health}%`;
     $("battery-bar").style.width = `${game.battery}%`;
@@ -444,7 +590,7 @@
   function draw() {
     const width = canvas.width, height = canvas.height;
     ctx.clearRect(0, 0, width, height);
-    if (game.state === "playing" || game.state === "paused" || game.state === "won" || game.state === "lost") {
+    if (game.state === "playing" || game.state === "repairing" || game.state === "paused" || game.state === "won" || game.state === "lost") {
       drawWorld();
     } else drawAmbient();
   }
@@ -554,19 +700,44 @@
   }
   function drawGenerators() {
     for (const g of game.generators) {
-      const color = g.repaired ? "#ffd46e" : "#62bbf7";
+      const colors = ["#62bbf7", "#b794ff", "#64e0c3"];
+      const style = g.style || 0;
+      const color = g.repaired ? "#ffd46e" : colors[style];
       const pulse = 1 + Math.sin(g.pulse) * .1;
       ctx.save(); ctx.translate(g.x, g.y); ctx.scale(pulse, pulse);
       ctx.globalAlpha = g.repaired ? .16 : .12; ctx.fillStyle = color; ctx.beginPath(); ctx.arc(0, 0, 45, 0, Math.PI * 2); ctx.fill();
-      ctx.globalAlpha = 1; ctx.fillStyle = "#151e2c"; roundedRect(-23, -29, 46, 58, 6); ctx.fill();
-      ctx.strokeStyle = g.repaired ? "rgba(255,212,110,.8)" : "rgba(108,192,246,.7)"; ctx.lineWidth = 2; roundedRect(-23, -29, 46, 58, 6); ctx.stroke();
-      ctx.fillStyle = g.repaired ? "#f5bc55" : "#45586f"; ctx.fillRect(-15, -20, 30, 7);
-      ctx.fillStyle = g.repaired ? "#ffe596" : "#58b9f5"; ctx.shadowColor = color; ctx.shadowBlur = 11;
-      ctx.beginPath(); ctx.arc(0, 1, 7, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = "#151e2c";
+      if (style === 1) {
+        ctx.beginPath(); ctx.moveTo(-17, -29); ctx.lineTo(17, -29); ctx.lineTo(23, -20); ctx.lineTo(20, 24); ctx.lineTo(12, 29); ctx.lineTo(-18, 24); ctx.lineTo(-23, 14); ctx.lineTo(-20, -22); ctx.closePath(); ctx.fill();
+      } else if (style === 2) {
+        roundedRect(-20, -29, 40, 58, 4); ctx.fill();
+        ctx.fillRect(-24, -20, 4, 40); ctx.fillRect(20, -20, 4, 40);
+      } else {
+        roundedRect(-23, -29, 46, 58, 6); ctx.fill();
+      }
+      ctx.strokeStyle = g.repaired ? "rgba(255,212,110,.85)" : color; ctx.lineWidth = 2;
+      if (style === 1) {
+        ctx.beginPath(); ctx.moveTo(-17, -29); ctx.lineTo(17, -29); ctx.lineTo(23, -20); ctx.lineTo(20, 24); ctx.lineTo(12, 29); ctx.lineTo(-18, 24); ctx.lineTo(-23, 14); ctx.lineTo(-20, -22); ctx.closePath(); ctx.stroke();
+      } else if (style === 2) {
+        roundedRect(-20, -29, 40, 58, 4); ctx.stroke();
+      } else {
+        roundedRect(-23, -29, 46, 58, 6); ctx.stroke();
+      }
+      ctx.fillStyle = g.repaired ? "#f5bc55" : "#303f55"; ctx.fillRect(-15, -20, 30, 7);
+      ctx.fillStyle = g.repaired ? "#ffe596" : color; ctx.shadowColor = color; ctx.shadowBlur = 12;
+      if (style === 1) {
+        ctx.fillRect(-10, -5, 5, 19); ctx.fillRect(5, -5, 5, 19);
+        ctx.beginPath(); ctx.arc(0, 3, 5, 0, Math.PI * 2); ctx.fill();
+      } else if (style === 2) {
+        ctx.beginPath(); ctx.moveTo(0, -9); ctx.lineTo(9, 0); ctx.lineTo(0, 9); ctx.lineTo(-9, 0); ctx.closePath(); ctx.fill();
+      } else {
+        ctx.beginPath(); ctx.arc(0, 1, 7, 0, Math.PI * 2); ctx.fill();
+      }
       ctx.shadowBlur = 0; ctx.fillStyle = "#657892"; ctx.fillRect(-15, 15, 30, 4);
       if (!g.repaired) {
         ctx.fillStyle = "#b9d8f6"; ctx.font = "10px DM Mono, monospace"; ctx.textAlign = "center";
-        ctx.fillText("GENERATOR", 0, -39);
+        ctx.fillText(`GEN-${String(g.id + 1).padStart(2, "0")}`, 0, -39);
         ctx.beginPath(); ctx.moveTo(0, -51); ctx.lineTo(5, -43); ctx.lineTo(0, -43); ctx.lineTo(4, -35); ctx.lineTo(-4, -43); ctx.lineTo(0, -43); ctx.closePath(); ctx.fill();
       }
       ctx.restore();
@@ -757,6 +928,7 @@
       case "resume":
         if (game.state === "paused") { stopPlayerMotion(); game.state = "playing"; showScreen("hud-screen"); }
         break;
+      case "cancel-repair": cancelGeneratorRepair(); break;
       case "restart": startLevel(game.levelIndex); break;
       case "next": startLevel(Math.min(game.levelIndex + 1, saved.unlocked)); break;
       default: break;
@@ -771,6 +943,8 @@
   document.addEventListener("click", (event) => {
     const action = event.target.closest("[data-action]");
     if (action) { handleAction(action.dataset.action); return; }
+    const terminal = event.target.closest("[data-terminal]");
+    if (terminal && !terminal.disabled) { chooseTerminal(Number(terminal.dataset.terminal)); return; }
     const levelButton = event.target.closest("[data-level]");
     if (levelButton && !levelButton.disabled) startLevel(Number(levelButton.dataset.level));
   });
@@ -779,6 +953,15 @@
   $("brand-home").addEventListener("click", (event) => { event.preventDefault(); handleAction("menu"); });
 
   document.addEventListener("keydown", (event) => {
+    if (game.state === "repairing") {
+      event.preventDefault();
+      if (event.code === "Escape") cancelGeneratorRepair();
+      else if (event.code === "Digit1" || event.code === "Numpad1") chooseTerminal(0);
+      else if (event.code === "Digit2" || event.code === "Numpad2") chooseTerminal(1);
+      else if (event.code === "Digit3" || event.code === "Numpad3") chooseTerminal(2);
+      else if (event.code === "Digit4" || event.code === "Numpad4") chooseTerminal(3);
+      return;
+    }
     if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"].includes(event.code)) event.preventDefault();
     if (event.code === "Escape" || event.code === "KeyP") {
       if (game.state === "playing") handleAction("pause");
@@ -800,6 +983,7 @@
     const dt = Math.min(.04, (timestamp - (game.lastFrame || timestamp)) / 1000);
     game.lastFrame = timestamp;
     updateGame(dt);
+    if (game.state === "repairing") updateRepair(dt);
     draw();
     if (game.state === "playing") $("timer").textContent = formatTime(game.time);
     requestAnimationFrame(frame);

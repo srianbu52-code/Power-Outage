@@ -108,6 +108,39 @@
         <div class="interaction-prompt" id="interaction-prompt"><kbd>E</kbd><span>REPAIR GENERATOR</span></div>
       </div>
 
+      <div class="screen screen-panel" id="repair-screen">
+        <section class="panel-card repair-panel" role="dialog" aria-modal="true" aria-labelledby="repair-title">
+          <button class="icon-button panel-close" data-action="cancel-repair" aria-label="Cancel generator repair">×</button>
+          <div class="eyebrow"><span class="eyebrow-line"></span><span id="repair-zone">GENERATOR ACCESS</span></div>
+          <h2 id="repair-title">CIRCUIT <span>REPAIR</span></h2>
+          <p class="repair-copy" id="repair-copy">Watch the terminals pulse, then connect them in the same order.</p>
+          <div class="repair-sequence" id="repair-sequence" aria-label="Repair sequence progress"></div>
+          <div class="repair-progress-label"><span id="repair-step-label">WATCH THE PULSE</span><b id="repair-percent">0%</b></div>
+          <div class="repair-progress-track" id="repair-progress" role="progressbar" aria-label="Generator repair progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+            <i id="repair-progress-fill"></i>
+          </div>
+          <div class="terminal-grid" id="terminal-grid">
+            <button class="terminal-button" data-terminal="0" type="button" aria-label="Terminal 1, Power">
+              <span class="terminal-orb">ϟ</span><strong>POWER</strong><kbd>1</kbd>
+            </button>
+            <button class="terminal-button" data-terminal="1" type="button" aria-label="Terminal 2, Ground">
+              <span class="terminal-orb">⌁</span><strong>GROUND</strong><kbd>2</kbd>
+            </button>
+            <button class="terminal-button" data-terminal="2" type="button" aria-label="Terminal 3, Coil">
+              <span class="terminal-orb">◉</span><strong>COIL</strong><kbd>3</kbd>
+            </button>
+            <button class="terminal-button" data-terminal="3" type="button" aria-label="Terminal 4, Aux">
+              <span class="terminal-orb">✦</span><strong>AUX</strong><kbd>4</kbd>
+            </button>
+          </div>
+          <p class="repair-feedback" id="repair-feedback" role="status" aria-live="polite">Follow the light sequence.</p>
+          <div class="repair-footer">
+            <span>KEYBOARD <kbd>1–4</kbd> OR CLICK A TERMINAL</span>
+            <button class="button button-quiet" data-action="cancel-repair">CANCEL REPAIR <span>×</span></button>
+          </div>
+        </section>
+      </div>
+
       <div class="screen modal-screen" id="pause-screen">
         <div class="modal-card">
           <div class="modal-symbol">Ⅱ</div><div class="eyebrow">SHIFT PAUSED</div><h2>TAKE A <span>BREATHER</span></h2>

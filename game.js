@@ -32,7 +32,8 @@
   const game = {
     state: "menu", levelIndex: 0, player: null, generators: [], items: [], enemies: [], particles: [],
     obstacles: [], decor: [], keys: Object.create(null), camera: { x: 0, y: 0 }, time: 0,
-    darkness: 12, battery: 100, health: 100, kits: 0, score: 0, restored: 0, lastDamage: 0,
+    flashlight: null, darkness: 12, battery: 100, lowBatteryWarned: false,
+    health: 100, kits: 0, score: 0, restored: 0, lastDamage: 0,
     toastTimeout: null, tutorialStep: 0, tutorialMoved: 0, lastFrame: 0, shake: 0, levelStartScore: 0
   };
   let audioContext = null;
@@ -126,12 +127,13 @@
     game.levelIndex = index;
     const level = LEVELS[index];
     game.state = "playing";
-    game.time = 0; game.darkness = 12; game.battery = 100; game.health = 100;
+    game.time = 0; game.darkness = 12; game.battery = 100; game.lowBatteryWarned = false; game.health = 100;
     game.kits = 0; game.score = 0; game.restored = 0; game.lastDamage = 0;
     game.keys = Object.create(null);
     game.tutorialStep = level.tutorial ? 0 : 4;
     game.tutorialMoved = 0; game.levelStartScore = 0;
     game.player = { x: 105, y: 120, vx: 0, vy: 0, facing: 0, lightOn: true, walk: 0 };
+    game.flashlight = { x: game.player.x, y: game.player.y, facing: game.player.facing };
     game.generators = [];
     game.items = [];
     game.enemies = [];
@@ -259,6 +261,17 @@
     if (current > target) return Math.max(current - delta, target);
     return target;
   }
+  function updateFlashlight(dt) {
+    if (!game.player || !game.flashlight) return;
+    const follow = 1 - Math.exp(-dt * 16);
+    game.flashlight.x += (game.player.x - game.flashlight.x) * follow;
+    game.flashlight.y += (game.player.y - game.flashlight.y) * follow;
+    const turn = Math.atan2(
+      Math.sin(game.player.facing - game.flashlight.facing),
+      Math.cos(game.player.facing - game.flashlight.facing)
+    );
+    game.flashlight.facing += turn * follow;
+  }
   function stopPlayerMotion() {
     game.keys = Object.create(null);
     if (game.player) { game.player.vx = 0; game.player.vy = 0; }
@@ -273,10 +286,17 @@
     if (game.keys.KeyA || game.keys.ArrowLeft) dx -= 1;
     if (game.keys.KeyD || game.keys.ArrowRight) dx += 1;
     movePlayer(dx, dy, dt);
+    updateFlashlight(dt);
     if (level.tutorial && game.tutorialStep === 0 && game.tutorialMoved > 85) setTutorialStep(1);
 
     game.darkness = clamp(12 + game.time * level.darknessRate * 2.45, 12, 100);
     if (game.player.lightOn && game.battery > 0) game.battery = Math.max(0, game.battery - dt * (0.32 + game.levelIndex * 0.045));
+    if (game.battery <= 20 && game.battery > 0 && !game.lowBatteryWarned) {
+      game.lowBatteryWarned = true;
+      showToast("LOW BATTERY · Find a battery or restore a generator");
+    } else if (game.battery > 25) {
+      game.lowBatteryWarned = false;
+    }
     if (game.battery === 0 && game.player.lightOn) { game.player.lightOn = false; showToast("Flashlight battery empty. Find a battery."); }
 
     for (let i = game.items.length - 1; i >= 0; i--) {
@@ -289,8 +309,10 @@
           showToast(`Repair kit collected · ${game.kits} available`);
           if (level.tutorial && game.tutorialStep === 1) setTutorialStep(2);
         } else {
+          const wasEmpty = game.battery <= 0;
           game.battery = Math.min(100, game.battery + 48);
-          if (game.battery === 0) game.player.lightOn = true;
+          if (wasEmpty && game.battery > 0) game.player.lightOn = true;
+          if (game.battery > 25) game.lowBatteryWarned = false;
           game.score += 60; activateAudioHook(); showToast("Battery collected · flashlight recharged");
         }
         burst(item.x, item.y, item.type === "kit" ? "#76caff" : "#ffd66e", 10);
@@ -352,13 +374,17 @@
     game.kits--;
     generator.repaired = true;
     game.restored++;
+    const wasEmpty = game.battery <= 0;
+    game.battery = Math.min(100, game.battery + 40);
+    if (wasEmpty && game.battery > 0) game.player.lightOn = true;
+    if (game.battery > 25) game.lowBatteryWarned = false;
     game.score += 500 + Math.max(0, Math.floor(1000 - game.time * 2));
     burst(generator.x, generator.y, "#ffce67", 24);
     activateAudioHook();
     if (game.restored >= game.generators.length) finishLevel(true);
     else {
       const level = LEVELS[game.levelIndex];
-      showToast(`Generator restored · ${game.generators.length - game.restored} remaining`);
+      showToast(`Generator restored · ${game.generators.length - game.restored} remaining · flashlight recharged`);
       updateObjective(`${level.objective} · ${game.restored}/${game.generators.length} restored`);
     }
     updateHud();
@@ -395,6 +421,12 @@
     $("timer").textContent = formatTime(game.time);
     $("health-value").textContent = `${Math.ceil(game.health)}%`;
     $("battery-value").textContent = `${Math.ceil(game.battery)}%`;
+    const batteryLow = game.battery <= 20;
+    $("battery-meter").classList.toggle("low-battery", batteryLow);
+    const batteryLabel = game.battery <= 0 ? "EMPTY" : batteryLow ? "LOW BATTERY" : "FLASHLIGHT";
+    if ($("battery-label").textContent !== batteryLabel) $("battery-label").textContent = batteryLabel;
+    const batteryDescription = `Flashlight battery ${Math.ceil(game.battery)} percent`;
+    if ($("battery-value").getAttribute("aria-label") !== batteryDescription) $("battery-value").setAttribute("aria-label", batteryDescription);
     $("darkness-value").textContent = `${Math.floor(game.darkness)}%`;
     const threat = game.enemies.length ? clamp(Math.round(game.darkness * .7 + game.levelIndex * 4), 0, 100) : Math.floor(game.darkness * .15);
     $("threat-value").textContent = threat < 28 ? "LOW" : threat < 62 ? "ELEVATED" : "HIGH";
@@ -452,6 +484,8 @@
     drawParticles();
     ctx.restore();
     drawDarknessOverlay();
+    drawLightGlowEffects();
+    drawLightMotes();
     drawVisiblePlayer();
     drawVignette();
   }
@@ -596,41 +630,100 @@
     ctx.globalAlpha = 1;
   }
   function drawDarknessOverlay() {
-    const w = canvas.width, h = canvas.height, p = game.player, c = game.camera;
-    const darkness = game.darkness;
+    const w = canvas.width, h = canvas.height, p = game.player, c = game.camera, light = game.flashlight;
     lightCtx.clearRect(0, 0, w, h);
-    lightCtx.fillStyle = `rgba(3, 6, 16, ${0.54 + darkness * .0035})`;
+    lightCtx.fillStyle = `rgba(3, 6, 16, ${0.5 + game.darkness * .0032})`;
     lightCtx.fillRect(0, 0, w, h);
     lightCtx.globalCompositeOperation = "destination-out";
     if (p && p.lightOn && game.battery > 0) {
-      const x = p.x - c.x, y = p.y - c.y;
-      const radius = 150 + game.battery * .52;
-      const beam = lightCtx.createRadialGradient(x, y, 9, x, y, radius);
-      beam.addColorStop(0, "rgba(0,0,0,.98)"); beam.addColorStop(.52, "rgba(0,0,0,.92)"); beam.addColorStop(1, "rgba(0,0,0,0)");
-      lightCtx.fillStyle = beam; lightCtx.beginPath(); lightCtx.arc(x, y, radius, 0, Math.PI * 2); lightCtx.fill();
-      const coneX = x + Math.cos(p.facing) * radius * .42, coneY = y + Math.sin(p.facing) * radius * .42;
-      const cone = lightCtx.createRadialGradient(coneX, coneY, 8, coneX, coneY, radius * .8);
-      cone.addColorStop(0, "rgba(0,0,0,.5)"); cone.addColorStop(1, "rgba(0,0,0,0)");
-      lightCtx.fillStyle = cone; lightCtx.beginPath(); lightCtx.arc(coneX, coneY, radius * .8, 0, Math.PI * 2); lightCtx.fill();
+      const x = (light ? light.x : p.x) - c.x, y = (light ? light.y : p.y) - c.y;
+      const facing = light ? light.facing : p.facing;
+      const radius = 180 + game.battery * .45;
+      const flicker = game.battery < 12 ? .88 + Math.sin(game.time * 17) * .08 : 1;
+      eraseDarkness(x, y, radius * flicker, .98);
+      const coneX = x + Math.cos(facing) * radius * .36, coneY = y + Math.sin(facing) * radius * .36;
+      eraseDarkness(coneX, coneY, radius * .75, .42);
     } else {
       const x = p ? p.x - c.x : w / 2, y = p ? p.y - c.y : h / 2;
-      const glow = lightCtx.createRadialGradient(x, y, 4, x, y, 75);
-      glow.addColorStop(0, "rgba(0,0,0,.62)"); glow.addColorStop(1, "rgba(0,0,0,0)");
-      lightCtx.fillStyle = glow; lightCtx.beginPath(); lightCtx.arc(x, y, 75, 0, Math.PI * 2); lightCtx.fill();
+      eraseDarkness(x, y, 76, .68);
+    }
+    for (const generator of game.generators) {
+      const x = generator.x - c.x, y = generator.y - c.y;
+      const radius = generator.repaired ? 252 : 48;
+      if (x < -radius || y < -radius || x > w + radius || y > h + radius) continue;
+      if (generator.repaired) eraseDarkness(x, y, radius + Math.sin(generator.pulse) * 7, .9);
+      else eraseDarkness(x, y, radius, .82);
+    }
+    for (const item of game.items) {
+      const x = item.x - c.x, y = item.y - c.y;
+      if (x > -38 && y > -38 && x < w + 38 && y < h + 38) eraseDarkness(x, y, item.type === "battery" ? 33 : 29, .78);
     }
     lightCtx.globalCompositeOperation = "source-over";
     ctx.drawImage(lightCanvas, 0, 0);
+  }
+  function eraseDarkness(x, y, radius, strength) {
+    const gradient = lightCtx.createRadialGradient(x, y, 0, x, y, radius);
+    gradient.addColorStop(0, `rgba(0,0,0,${strength})`);
+    gradient.addColorStop(.62, `rgba(0,0,0,${strength * .82})`);
+    gradient.addColorStop(1, "rgba(0,0,0,0)");
+    lightCtx.fillStyle = gradient;
+    lightCtx.beginPath(); lightCtx.arc(x, y, radius, 0, Math.PI * 2); lightCtx.fill();
+  }
+  function drawLightGlowEffects() {
+    const c = game.camera, p = game.player, light = game.flashlight;
     if (p && p.lightOn && game.battery > 0) {
-      const x = p.x - c.x, y = p.y - c.y, radius = 150 + game.battery * .52;
-      const glow = ctx.createRadialGradient(x, y, 0, x, y, radius * .68);
-      glow.addColorStop(0, "rgba(255,211,137,.12)"); glow.addColorStop(.45, "rgba(114,185,255,.045)"); glow.addColorStop(1, "rgba(90,153,255,0)");
+      const x = (light ? light.x : p.x) - c.x, y = (light ? light.y : p.y) - c.y;
+      const radius = 230, glow = ctx.createRadialGradient(x, y, 0, x, y, radius);
+      glow.addColorStop(0, "rgba(255,220,157,.15)");
+      glow.addColorStop(.28, "rgba(109,187,255,.085)");
+      glow.addColorStop(1, "rgba(68,139,255,0)");
       ctx.fillStyle = glow; ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
     }
-    ctx.fillStyle = "rgba(72,113,180,.12)";
-    for (const item of game.items) {
-      const x = item.x - c.x, y = item.y - c.y;
-      ctx.beginPath(); ctx.arc(x, y, 3, 0, Math.PI * 2); ctx.fill();
+    for (const generator of game.generators) {
+      if (!generator.repaired) continue;
+      const x = generator.x - c.x, y = generator.y - c.y;
+      const radius = 255 + Math.sin(generator.pulse) * 8;
+      if (x < -radius || y < -radius || x > canvas.width + radius || y > canvas.height + radius) continue;
+      const glow = ctx.createRadialGradient(x, y, 0, x, y, radius);
+      glow.addColorStop(0, "rgba(255,213,112,.18)");
+      glow.addColorStop(.3, "rgba(255,189,86,.105)");
+      glow.addColorStop(1, "rgba(255,169,68,0)");
+      ctx.fillStyle = glow; ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
     }
+    for (const item of game.items) drawItemBeacon(item, item.x - c.x, item.y - c.y);
+  }
+  function drawItemBeacon(item, x, y) {
+    if (x < -32 || y < -32 || x > canvas.width + 32 || y > canvas.height + 32) return;
+    const color = item.type === "battery" ? "#ffd46e" : "#6ecaff";
+    ctx.save(); ctx.translate(x, y); ctx.globalAlpha = .68;
+    ctx.shadowColor = color; ctx.shadowBlur = 12; ctx.strokeStyle = color; ctx.fillStyle = "rgba(9,17,30,.88)"; ctx.lineWidth = 1.5;
+    if (item.type === "battery") {
+      roundedRect(-5, -9, 10, 18, 3); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = color; ctx.fillRect(-2, -6, 4, 2); ctx.fillRect(-2, 4, 4, 2);
+    } else {
+      roundedRect(-8, -7, 16, 14, 3); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = color; ctx.fillRect(-1.5, -5, 3, 10); ctx.fillRect(-5, -1.5, 10, 3);
+    }
+    ctx.restore();
+  }
+  function drawLightMotes() {
+    const p = game.player, light = game.flashlight;
+    if (!p || !p.lightOn || game.battery <= 0) return;
+    const centerX = (light ? light.x : p.x) - game.camera.x;
+    const centerY = (light ? light.y : p.y) - game.camera.y;
+    const maxRadius = 150 + game.battery * .3;
+    ctx.save();
+    for (let i = 0; i < 10; i++) {
+      const angle = i * 2.4 + game.time * (.1 + (i % 3) * .025);
+      const radius = 24 + (i * 43 % Math.max(50, maxRadius * .72));
+      const x = centerX + Math.cos(angle) * radius;
+      const y = centerY + Math.sin(angle) * radius * .72;
+      const alpha = .08 + (Math.sin(game.time * 1.7 + i * 2) + 1) * .045;
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = i % 3 === 0 ? "#ffd987" : "#9edbff";
+      ctx.beginPath(); ctx.arc(x, y, i % 3 === 0 ? 1.5 : 1, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.restore();
   }
   function drawVisiblePlayer() {
     if (!game.player) return;

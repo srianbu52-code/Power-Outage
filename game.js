@@ -30,10 +30,10 @@
   const saved = readProgress();
   const settings = readSettings();
   const game = {
-    state: "menu", levelIndex: 0, player: null, generators: [], items: [], enemies: [], particles: [],
+    state: "menu", levelIndex: 0, player: null, generators: [], items: [], doors: [], enemies: [], particles: [],
     obstacles: [], decor: [], keys: Object.create(null), camera: { x: 0, y: 0 }, time: 0,
     flashlight: null, repair: null, darkness: 12, battery: 100, lowBatteryWarned: false,
-    health: 100, kits: 0, score: 0, restored: 0, lastDamage: 0,
+    health: 100, kits: 0, inventory: { batteries: 0, energyCells: 0, keycards: 0, supplies: 0 }, score: 0, restored: 0, lastDamage: 0,
     toastTimeout: null, tutorialStep: 0, tutorialMoved: 0, lastFrame: 0, shake: 0, levelStartScore: 0
   };
   let audioContext = null;
@@ -128,7 +128,8 @@
     const level = LEVELS[index];
     game.state = "playing";
     game.time = 0; game.darkness = 12; game.battery = 100; game.lowBatteryWarned = false; game.health = 100;
-    game.kits = 0; game.score = 0; game.restored = 0; game.lastDamage = 0;
+    game.kits = 0; game.inventory = { batteries: 0, energyCells: 0, keycards: 0, supplies: 0 };
+    game.score = 0; game.restored = 0; game.lastDamage = 0;
     game.repair = null;
     game.keys = Object.create(null);
     game.tutorialStep = level.tutorial ? 0 : 4;
@@ -141,6 +142,14 @@
     game.particles = [];
     game.obstacles = makeObstacles(index);
     game.decor = makeDecor(index);
+    game.doors = index >= 2 ? [{ x: 1300, y: 610, w: 30, h: 100, locked: true }] : [];
+    if (index >= 2) {
+      game.obstacles.push(
+        { x: 1300, y: 420, w: 300, h: 28 }, { x: 1300, y: 900, w: 300, h: 28 },
+        { x: 1570, y: 420, w: 30, h: 508 }, { x: 1300, y: 420, w: 30, h: 185 },
+        { x: 1300, y: 710, w: 30, h: 190 }
+      );
+    }
     const generatorSpots = [
       { x: 420, y: 300 }, { x: 1140, y: 255 }, { x: 465, y: 760 },
       { x: 1215, y: 740 }, { x: 820, y: 500 }
@@ -149,9 +158,23 @@
       game.generators.push({ ...spot, repaired: false, pulse: Math.random() * Math.PI * 2, id: generatorIndex, style: (index + generatorIndex) % 3 });
     });
     const kitSpots = [{ x: 200, y: 155 }, { x: 690, y: 180 }, { x: 1340, y: 340 }, { x: 265, y: 630 }, { x: 940, y: 820 }, { x: 1390, y: 860 }];
-    const batterySpots = [{ x: 285, y: 360 }, { x: 875, y: 290 }, { x: 1080, y: 595 }, { x: 585, y: 850 }, { x: 1450, y: 575 }];
-    kitSpots.slice(0, Math.min(kitSpots.length, level.generators + 1)).forEach((spot, i) => game.items.push({ ...spot, type: "kit", bob: i }));
-    batterySpots.slice(0, Math.min(5, Math.max(3, level.generators))).forEach((spot, i) => game.items.push({ ...spot, type: "battery", bob: i }));
+    const batterySpots = [{ x: 285, y: 360 }, { x: 875, y: 290 }, { x: 1080, y: 595 }, { x: 585, y: 850 }, { x: 1450, y: 575 }, { x: 520, y: 910 }, { x: 1510, y: 250 }];
+    const addItem = (type, spot, bob, hidden = false) => game.items.push({ ...spot, type, bob, hidden });
+    kitSpots.slice(0, Math.min(kitSpots.length, level.generators + 1)).forEach((spot, i) => addItem("kit", spot, i));
+    const batteryCount = Math.min(5, Math.max(3, level.generators));
+    for (let i = 0; i < batteryCount; i++) addItem("battery", batterySpots[(i + index) % batterySpots.length], i);
+    const energySpots = [{ x: 1500, y: 120 }, { x: 80, y: 890 }, { x: 1080, y: 870 }, { x: 570, y: 520 }];
+    if (index >= 1) addItem("energy", energySpots[index % energySpots.length], 0);
+    if (index >= 2) {
+      addItem("keycard", { x: 1090, y: 680 }, 0);
+      addItem("energy", { x: 1430, y: 570 }, 0);
+    }
+    if (index >= 3 && index % 2 === 1) addItem("energy", energySpots[(index + 2) % energySpots.length], 1, true);
+    if (index >= 4) addItem("supplies", { x: 450 + (index * 97) % 700, y: 150 + (index * 113) % 700 }, 0);
+    if (index >= 2) {
+      addItem("energy", { x: 1390, y: 820 }, 1);
+      if (index >= 4) addItem("supplies", { x: 1460, y: 820 }, 1);
+    }
     for (let i = 0; i < level.enemies; i++) {
       const positions = [{ x: 1450, y: 120 }, { x: 870, y: 180 }, { x: 780, y: 790 }, { x: 1460, y: 850 }, { x: 500, y: 485 }, { x: 1080, y: 500 }];
       game.enemies.push({ ...positions[i], speed: 39 + index * 1.15 + Math.random() * 8, phase: Math.random() * Math.PI * 2, attack: 0 });
@@ -240,6 +263,7 @@
       return Math.hypot(x - closestX, y - closestY) < radius + 2;
     };
     return game.obstacles.some(hitsRect) ||
+      game.doors.some((door) => door.locked && hitsRect(door)) ||
       game.generators.some((generator) => hitsRect({ x: generator.x - 23, y: generator.y - 29, w: 46, h: 58 }));
   }
   function recoverPlayerPosition(player) {
@@ -303,21 +327,7 @@
     for (let i = game.items.length - 1; i >= 0; i--) {
       const item = game.items[i];
       item.bob += dt * 2.5;
-      if (distance(game.player, item) < 30) {
-        game.items.splice(i, 1);
-        if (item.type === "kit") {
-          game.kits++; game.score += 100;
-          showToast(`Repair kit collected · ${game.kits} available`);
-          if (level.tutorial && game.tutorialStep === 1) setTutorialStep(2);
-        } else {
-          const wasEmpty = game.battery <= 0;
-          game.battery = Math.min(100, game.battery + 48);
-          if (wasEmpty && game.battery > 0) game.player.lightOn = true;
-          if (game.battery > 25) game.lowBatteryWarned = false;
-          game.score += 60; activateAudioHook(); showToast("Battery collected · flashlight recharged");
-        }
-        burst(item.x, item.y, item.type === "kit" ? "#76caff" : "#ffd66e", 10);
-      }
+      if (distance(game.player, item) < 30) collectItem(item);
     }
     updateEnemies(dt);
     updateParticles(dt);
@@ -369,10 +379,79 @@
   }
   function interact() {
     if (game.state !== "playing") return;
+    const item = game.items.find((candidate) => distance(game.player, candidate) < 48);
+    if (item) { collectItem(item); return; }
+    const door = game.doors.find((candidate) => candidate.locked && distance(game.player, { x: candidate.x + candidate.w / 2, y: candidate.y + candidate.h / 2 }) < 82);
+    if (door) {
+      if (game.inventory.keycards <= 0) {
+        showToast("Restricted vault · find its yellow keycard");
+        return;
+      }
+      game.inventory.keycards--;
+      door.locked = false;
+      game.score += 150;
+      burst(door.x + door.w / 2, door.y + door.h / 2, "#ffd46e", 18);
+      activateAudioHook(650, .2);
+      showToast("Vault keycard accepted · restricted cache unlocked");
+      renderInventory();
+      updateHud();
+      return;
+    }
     const generator = game.generators.find((g) => !g.repaired && distance(game.player, g) < GENERATOR_INTERACT_RADIUS);
-    if (!generator) { showToast("Move closer to a generator to interact."); return; }
+    if (!generator) { showToast("No nearby item or generator to interact with."); return; }
     if (game.kits <= 0) { showToast("No repair kits. Find a glowing blue supply crate."); return; }
     beginGeneratorRepair(generator);
+  }
+  function collectItem(item) {
+    const index = game.items.indexOf(item);
+    if (index < 0) return;
+    game.items.splice(index, 1);
+    const rewards = {
+      kit: { name: "Repair kit", color: "#70caff", points: 100 },
+      battery: { name: "Battery pack", color: "#ffd56d", points: 60 },
+      energy: { name: "Energy cell", color: "#b794ff", points: 250 },
+      keycard: { name: "Vault keycard", color: "#ffe17b", points: 100 },
+      supplies: { name: "Emergency supplies", color: "#64e0c3", points: 100 }
+    };
+    const reward = rewards[item.type];
+    if (item.type === "kit") {
+      game.kits++;
+      if (LEVELS[game.levelIndex].tutorial && game.tutorialStep === 1) setTutorialStep(2);
+    } else if (item.type === "battery") game.inventory.batteries++;
+    else if (item.type === "energy") game.inventory.energyCells++;
+    else if (item.type === "keycard") game.inventory.keycards++;
+    else if (item.type === "supplies") game.inventory.supplies++;
+    game.score += reward.points;
+    burst(item.x, item.y, reward.color, item.hidden ? 18 : 12);
+    activateAudioHook(item.type === "energy" ? 740 : 520, .12);
+    showToast(`${reward.name} collected`);
+    renderInventory();
+    updateHud();
+  }
+  function useBatteryPack() {
+    if (!game.inventory.batteries) { showToast("No battery packs in your inventory."); return; }
+    if (game.battery >= 100) { showToast("Flashlight battery is already full."); return; }
+    game.inventory.batteries--;
+    const wasEmpty = game.battery <= 0;
+    game.battery = Math.min(100, game.battery + 48);
+    if (wasEmpty) game.player.lightOn = true;
+    if (game.battery > 25) game.lowBatteryWarned = false;
+    showToast("Battery pack used · flashlight recharged");
+    renderInventory();
+    updateHud();
+  }
+  function useEmergencySupplies() {
+    if (!game.inventory.supplies) { showToast("No emergency supplies in your inventory."); return; }
+    if (game.health >= 100 && game.battery >= 100) { showToast("Health and flashlight are already full."); return; }
+    game.inventory.supplies--;
+    game.health = Math.min(100, game.health + 35);
+    const wasEmpty = game.battery <= 0;
+    game.battery = Math.min(100, game.battery + 12);
+    if (wasEmpty && game.battery > 0) game.player.lightOn = true;
+    if (game.battery > 25) game.lowBatteryWarned = false;
+    showToast("Emergency supplies used · health and light restored");
+    renderInventory();
+    updateHud();
   }
   function makeRepairSequence(generator) {
     if (game.levelIndex === 0) return [0, 1];
@@ -577,20 +656,46 @@
     const threat = game.enemies.length ? clamp(Math.round(game.darkness * .7 + game.levelIndex * 4), 0, 100) : Math.floor(game.darkness * .15);
     $("threat-value").textContent = threat < 28 ? "LOW" : threat < 62 ? "ELEVATED" : "HIGH";
     $("kit-count").textContent = String(game.kits);
+    $("hud-battery-count").textContent = String(game.inventory.batteries);
+    $("hud-energy-count").textContent = String(game.inventory.energyCells);
+    $("hud-keycard-count").textContent = String(game.inventory.keycards);
+    $("hud-supplies-count").textContent = String(game.inventory.supplies);
+    $("inventory-battery-count").textContent = String(game.inventory.batteries);
+    $("inventory-kit-count").textContent = String(game.kits);
+    $("inventory-energy-count").textContent = String(game.inventory.energyCells);
+    $("inventory-keycard-count").textContent = String(game.inventory.keycards);
+    $("inventory-supplies-count").textContent = String(game.inventory.supplies);
+    $("inventory-health-value").textContent = `${Math.ceil(game.health)}%`;
+    $("inventory-light-value").textContent = `${Math.ceil(game.battery)}%`;
     $("generator-count").textContent = `${game.restored} / ${game.generators.length} · ${game.generators.length - game.restored} LEFT`;
     $("score").textContent = formattedScore(game.score);
     $("health-bar").style.width = `${game.health}%`;
     $("battery-bar").style.width = `${game.battery}%`;
     $("darkness-bar").style.width = `${game.darkness}%`;
     $("threat-bar").style.width = `${threat}%`;
-    const nearby = game.state === "playing" && game.generators.some((g) => !g.repaired && distance(game.player, g) < GENERATOR_INTERACT_RADIUS);
-    $("interaction-prompt").classList.toggle("visible", nearby);
+    const nearbyItem = game.state === "playing" && game.items.find((item) => distance(game.player, item) < 48);
+    const nearbyDoor = game.state === "playing" && game.doors.find((door) => door.locked && distance(game.player, { x: door.x + door.w / 2, y: door.y + door.h / 2 }) < 82);
+    const nearbyGenerator = game.state === "playing" && game.generators.some((g) => !g.repaired && distance(game.player, g) < GENERATOR_INTERACT_RADIUS);
+    const prompt = $("interaction-prompt");
+    prompt.classList.toggle("visible", Boolean(nearbyItem || nearbyDoor || nearbyGenerator));
+    if (nearbyItem) $("interaction-label").textContent = `COLLECT ${nearbyItem.type === "kit" ? "REPAIR KIT" : nearbyItem.type === "energy" ? "ENERGY CELL" : nearbyItem.type === "keycard" ? "KEYCARD" : nearbyItem.type === "supplies" ? "EMERGENCY SUPPLIES" : "BATTERY PACK"}`;
+    else if (nearbyDoor) $("interaction-label").textContent = "USE KEYCARD · VAULT DOOR";
+    else if (nearbyGenerator) $("interaction-label").textContent = "REPAIR GENERATOR";
+    else $("interaction-label").textContent = "INTERACT";
+  }
+  function renderInventory() {
+    updateHud();
+    $("use-battery").disabled = game.inventory.batteries === 0 || game.battery >= 100;
+    $("use-supplies").disabled = game.inventory.supplies === 0 || (game.health >= 100 && game.battery >= 100);
+    $("inventory-door-status").textContent = game.doors.some((door) => door.locked)
+      ? `${game.inventory.keycards} keycard${game.inventory.keycards === 1 ? "" : "s"} · find the secured vault door and press E`
+      : game.doors.length ? "Vault unlocked" : "No restricted doors in this sector";
   }
 
   function draw() {
     const width = canvas.width, height = canvas.height;
     ctx.clearRect(0, 0, width, height);
-    if (game.state === "playing" || game.state === "repairing" || game.state === "paused" || game.state === "won" || game.state === "lost") {
+    if (game.state === "playing" || game.state === "inventory" || game.state === "repairing" || game.state === "paused" || game.state === "won" || game.state === "lost") {
       drawWorld();
     } else drawAmbient();
   }
@@ -623,6 +728,7 @@
     drawFloor();
     drawDecor();
     drawObstacles();
+    drawDoors();
     drawItems();
     drawGenerators();
     drawEnemies();
@@ -683,17 +789,49 @@
     for (const item of game.items) {
       const y = item.y + Math.sin(item.bob) * 4;
       ctx.save(); ctx.translate(item.x, y);
-      const color = item.type === "kit" ? "#67c8ff" : "#ffd56d";
-      ctx.globalAlpha = .18; ctx.fillStyle = color; ctx.beginPath(); ctx.arc(0, 0, 27, 0, Math.PI * 2); ctx.fill();
-      ctx.globalAlpha = .95; ctx.shadowColor = color; ctx.shadowBlur = 14;
+      const colors = { kit: "#67c8ff", battery: "#ffd56d", energy: "#b794ff", keycard: "#ffe17b", supplies: "#64e0c3" };
+      const color = colors[item.type];
+      const pulse = .9 + Math.sin(item.bob * 1.7) * .1;
+      ctx.globalAlpha = item.hidden ? .62 : .18; ctx.fillStyle = color; ctx.beginPath(); ctx.arc(0, 0, 25 * pulse, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = item.hidden ? .78 : .95; ctx.shadowColor = color; ctx.shadowBlur = item.hidden ? 7 : 14;
       if (item.type === "kit") {
         ctx.fillStyle = "#203d57"; roundedRect(-12, -10, 24, 20, 4); ctx.fill();
         ctx.strokeStyle = color; ctx.lineWidth = 2; roundedRect(-12, -10, 24, 20, 4); ctx.stroke();
         ctx.fillStyle = color; ctx.fillRect(-2, -6, 4, 12); ctx.fillRect(-6, -2, 12, 4);
-      } else {
+      } else if (item.type === "battery") {
         ctx.fillStyle = "#4b402a"; roundedRect(-8, -13, 16, 26, 4); ctx.fill();
         ctx.strokeStyle = color; ctx.lineWidth = 2; roundedRect(-8, -13, 16, 26, 4); ctx.stroke();
         ctx.fillStyle = color; ctx.fillRect(-3, -9, 6, 2); ctx.fillRect(-3, 7, 6, 2);
+      } else if (item.type === "energy") {
+        ctx.fillStyle = "#312b49"; ctx.beginPath(); ctx.moveTo(0, -14); ctx.lineTo(10, -5); ctx.lineTo(7, 10); ctx.lineTo(0, 15); ctx.lineTo(-7, 10); ctx.lineTo(-10, -5); ctx.closePath(); ctx.fill();
+        ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.stroke();
+        ctx.fillStyle = "#e5d7ff"; ctx.beginPath(); ctx.moveTo(1, -8); ctx.lineTo(-4, 1); ctx.lineTo(0, 1); ctx.lineTo(-1, 8); ctx.lineTo(5, -2); ctx.lineTo(1, -2); ctx.closePath(); ctx.fill();
+      } else if (item.type === "keycard") {
+        ctx.fillStyle = "#51472c"; roundedRect(-13, -8, 26, 16, 3); ctx.fill();
+        ctx.strokeStyle = color; ctx.lineWidth = 2; roundedRect(-13, -8, 26, 16, 3); ctx.stroke();
+        ctx.fillStyle = color; ctx.fillRect(-8, -2, 9, 2); ctx.beginPath(); ctx.arc(7, 0, 2, 0, Math.PI * 2); ctx.fill();
+      } else {
+        ctx.fillStyle = "#203b39"; roundedRect(-13, -11, 26, 22, 4); ctx.fill();
+        ctx.strokeStyle = color; ctx.lineWidth = 2; roundedRect(-13, -11, 26, 22, 4); ctx.stroke();
+        ctx.fillStyle = color; ctx.fillRect(-7, -5, 14, 2); ctx.fillRect(-7, 0, 10, 2); ctx.fillRect(-7, 5, 12, 2);
+      }
+      ctx.restore();
+    }
+  }
+  function drawDoors() {
+    for (const door of game.doors) {
+      ctx.save();
+      ctx.translate(door.x, door.y);
+      if (door.locked) {
+        ctx.shadowColor = "#ffd46e"; ctx.shadowBlur = 18;
+        ctx.fillStyle = "#29263a"; ctx.fillRect(0, 0, door.w, door.h);
+        ctx.strokeStyle = "#ffd46e"; ctx.lineWidth = 2; ctx.strokeRect(1, 1, door.w - 2, door.h - 2);
+        ctx.shadowBlur = 0; ctx.fillStyle = "#ffd46e"; ctx.fillRect(6, 14, door.w - 12, 4);
+        ctx.fillStyle = "#fff0bc"; ctx.beginPath(); ctx.arc(door.w / 2, door.h / 2, 5, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = "#a9b5ca"; ctx.font = "8px monospace"; ctx.textAlign = "center"; ctx.fillText("ACCESS", door.w / 2, door.h - 12);
+      } else {
+        ctx.fillStyle = "rgba(100,224,195,.14)"; ctx.fillRect(0, 0, door.w, door.h);
+        ctx.strokeStyle = "rgba(100,224,195,.5)"; ctx.lineWidth = 2; ctx.strokeRect(1, 1, door.w - 2, door.h - 2);
       }
       ctx.restore();
     }
@@ -922,6 +1060,16 @@
       case "levels": buildLevelButtons(); showScreen("levels-screen"); break;
       case "settings": syncSettings(); showScreen("settings-screen"); break;
       case "menu": game.state = "menu"; showScreen("menu-screen"); break;
+      case "inventory":
+        if (game.state === "playing") {
+          stopPlayerMotion(); game.state = "inventory"; renderInventory(); showScreen("inventory-screen");
+        }
+        break;
+      case "close-inventory":
+        if (game.state === "inventory") { game.state = "playing"; showScreen("hud-screen"); updateHud(); }
+        break;
+      case "use-battery": useBatteryPack(); break;
+      case "use-supplies": useEmergencySupplies(); break;
       case "pause":
         if (game.state === "playing") { game.state = "paused"; stopPlayerMotion(); showScreen("pause-screen"); }
         break;
@@ -962,6 +1110,12 @@
       else if (event.code === "Digit4" || event.code === "Numpad4") chooseTerminal(3);
       return;
     }
+    if (game.state === "inventory") {
+      if (event.code === "Escape" || event.code === "KeyI") { event.preventDefault(); handleAction("close-inventory"); }
+      else if (event.code === "KeyB") { event.preventDefault(); useBatteryPack(); }
+      else if (event.code === "KeyH") { event.preventDefault(); useEmergencySupplies(); }
+      return;
+    }
     if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"].includes(event.code)) event.preventDefault();
     if (event.code === "Escape" || event.code === "KeyP") {
       if (game.state === "playing") handleAction("pause");
@@ -969,6 +1123,9 @@
       return;
     }
     if (event.code === "KeyE" && !event.repeat) interact();
+    if (event.code === "KeyI" && !event.repeat && game.state === "playing") { handleAction("inventory"); return; }
+    if (event.code === "KeyB" && !event.repeat && game.state === "playing") { useBatteryPack(); return; }
+    if (event.code === "KeyH" && !event.repeat && game.state === "playing") { useEmergencySupplies(); return; }
     if (event.code === "KeyF" && !event.repeat && game.state === "playing") {
       if (game.battery <= 0) showToast("Your flashlight is out of charge.");
       else { game.player.lightOn = !game.player.lightOn; showToast(game.player.lightOn ? "Flashlight on" : "Flashlight off"); }

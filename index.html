@@ -56,11 +56,11 @@
           <h2>HOW TO <span>SURVIVE</span></h2>
           <div class="instruction-grid">
             <article><span class="instruction-icon">⌨</span><div><b>MOVE</b><p>Hold <kbd>W A S D</kbd> or the arrow keys for smooth movement in any direction. Release to slow to a stop.</p></div></article>
-            <article><span class="instruction-icon">ϟ</span><div><b>RESTORE POWER</b><p>Collect repair kits, approach a generator, then press <kbd>E</kbd>.</p></div></article>
-            <article><span class="instruction-icon">◉</span><div><b>MANAGE YOUR LIGHT</b><p>Your flashlight reveals the station. Press <kbd>F</kbd> to toggle it; collect batteries to recharge.</p></div></article>
+            <article><span class="instruction-icon">ϟ</span><div><b>RESTORE POWER</b><p>Collect repair kits, approach a generator, then press <kbd>E</kbd>. A kit is used when the repair succeeds.</p></div></article>
+            <article><span class="instruction-icon">◉</span><div><b>MANAGE YOUR LIGHT</b><p>Press <kbd>F</kbd> to toggle your flashlight. Collect battery packs and press <kbd>B</kbd> to use one.</p></div></article>
             <article><span class="instruction-icon">Ⅱ</span><div><b>TAKE A BREATHER</b><p>Press <kbd>ESC</kbd> or <kbd>P</kbd> to pause. Darkness attracts the things lurking inside.</p></div></article>
           </div>
-          <div class="tutorial-note"><span>FIRST SHIFT</span> Level 1 walks you through movement, supplies, and your first generator repair.</div>
+          <div class="tutorial-note"><span>FIELD SUPPLIES</span> Walk near an item or press <kbd>E</kbd> to collect it. Open inventory with <kbd>I</kbd>; emergency supplies heal with <kbd>H</kbd>, energy cells award bonus points, and vault keycards unlock restricted doors.</div>
           <button class="button button-primary" data-action="play">UNDERSTOOD <span>→</span></button>
         </div>
       </div>
@@ -92,6 +92,7 @@
           <div class="hud-level"><span class="hud-kicker">SECTOR <b id="hud-level-number">01</b></span><strong id="hud-level-name">FIRST SPARK</strong></div>
           <div class="objective"><span class="objective-icon">◎</span><div><small>CURRENT OBJECTIVE</small><b id="objective-text">Find the repair kit</b></div></div>
           <div class="hud-timer"><small>TIME</small><b id="timer">00:00</b></div>
+          <button class="icon-button inventory-button" data-action="inventory" aria-label="Open inventory">▤</button>
           <button class="icon-button pause-button" data-action="pause" aria-label="Pause game">Ⅱ</button>
         </div>
         <div class="hud-bottom">
@@ -101,11 +102,33 @@
             <div class="meter"><div class="meter-label"><span>DARKNESS</span><b id="darkness-value">12%</b></div><div class="meter-track"><i id="darkness-bar" class="darkness-fill"></i></div></div>
             <div class="meter"><div class="meter-label"><span>THREAT ACTIVITY</span><b id="threat-value">LOW</b></div><div class="meter-track"><i id="threat-bar" class="threat-fill"></i></div></div>
           </div>
-          <div class="hud-stats"><div><small>REPAIR KITS</small><b id="kit-count">0</b></div><div><small>GENERATORS</small><b id="generator-count">0 / 1</b></div><div><small>SCORE</small><b id="score">000000</b></div></div>
-          <div class="control-hint"><kbd>WASD</kbd> / <kbd>ARROWS</kbd> MOVE <span>·</span> <kbd>E</kbd> INTERACT <span>·</span> <kbd>F</kbd> LIGHT <span>·</span> <kbd>ESC</kbd> PAUSE</div>
+          <div class="hud-stats">
+            <div><small>REPAIR KITS</small><b id="kit-count">0</b></div><div><small>BATTERY PACKS</small><b id="hud-battery-count">0</b></div>
+            <div><small>ENERGY CELLS</small><b id="hud-energy-count">0</b></div><div><small>KEYCARDS</small><b id="hud-keycard-count">0</b></div>
+            <div><small>SUPPLIES</small><b id="hud-supplies-count">0</b></div><div><small>GENERATORS</small><b id="generator-count">0 / 1</b></div><div><small>SCORE</small><b id="score">000000</b></div>
+          </div>
+          <div class="control-hint"><kbd>WASD</kbd> / <kbd>ARROWS</kbd> MOVE <span>·</span> <kbd>E</kbd> INTERACT <span>·</span> <kbd>I</kbd> ITEMS <span>·</span> <kbd>ESC</kbd> PAUSE</div>
         </div>
         <div class="toast" id="toast" role="status"></div>
-        <div class="interaction-prompt" id="interaction-prompt"><kbd>E</kbd><span>REPAIR GENERATOR</span></div>
+        <div class="interaction-prompt" id="interaction-prompt"><kbd>E</kbd><span id="interaction-label">REPAIR GENERATOR</span></div>
+      </div>
+
+      <div class="screen screen-panel" id="inventory-screen">
+        <section class="panel-card inventory-panel" role="dialog" aria-modal="true" aria-labelledby="inventory-title">
+          <button class="icon-button panel-close" data-action="close-inventory" aria-label="Close inventory">×</button>
+          <div class="eyebrow"><span class="eyebrow-line"></span> FIELD LOADOUT</div>
+          <h2 id="inventory-title">YOUR <span>INVENTORY</span></h2>
+          <p class="panel-subtitle">Collected supplies are kept here until you use them.</p>
+          <div class="inventory-grid">
+            <article class="inventory-card battery-card"><span class="inventory-icon">▮</span><div><b>BATTERY PACKS</b><small>Recharge flashlight by 48%.</small></div><strong id="inventory-battery-count">0</strong><button class="button button-small" id="use-battery" data-action="use-battery">USE <kbd>B</kbd></button></article>
+            <article class="inventory-card kit-card"><span class="inventory-icon">✚</span><div><b>REPAIR KITS</b><small>Consumed when a generator repair succeeds.</small></div><strong id="inventory-kit-count">0</strong></article>
+            <article class="inventory-card energy-card"><span class="inventory-icon">ϟ</span><div><b>ENERGY CELLS</b><small>Bonus score on pickup · exploration reward.</small></div><strong id="inventory-energy-count">0</strong></article>
+            <article class="inventory-card keycard-card"><span class="inventory-icon">▤</span><div><b>VAULT KEYCARDS</b><small id="inventory-door-status">Find the secured vault door and press E.</small></div><strong id="inventory-keycard-count">0</strong></article>
+            <article class="inventory-card supplies-card"><span class="inventory-icon">+</span><div><b>EMERGENCY SUPPLIES</b><small>Restore up to 35 health and 12% flashlight charge.</small></div><strong id="inventory-supplies-count">0</strong><button class="button button-small" id="use-supplies" data-action="use-supplies">USE <kbd>H</kbd></button></article>
+          </div>
+          <div class="inventory-vitals"><span>HEALTH <b id="inventory-health-value">100%</b></span><span>FLASHLIGHT <b id="inventory-light-value">100%</b></span></div>
+          <div class="inventory-footer"><span>ITEMS COLLECT AUTOMATICALLY NEARBY OR WITH <kbd>E</kbd></span><button class="button button-primary button-small" data-action="close-inventory">BACK TO SHIFT <span>→</span></button></div>
+        </section>
       </div>
 
       <div class="screen screen-panel" id="repair-screen">

@@ -1,0 +1,641 @@
+(() => {
+  "use strict";
+
+  const canvas = document.getElementById("game");
+  const ctx = canvas.getContext("2d");
+  const lightCanvas = document.createElement("canvas");
+  lightCanvas.width = canvas.width;
+  lightCanvas.height = canvas.height;
+  const lightCtx = lightCanvas.getContext("2d");
+  const $ = (id) => document.getElementById(id);
+  const screens = Array.from(document.querySelectorAll(".screen"));
+  const WORLD = { width: 1600, height: 1000 };
+  const PLAYER_RADIUS = 13;
+  const GENERATOR_INTERACT_RADIUS = 75;
+  const LEVELS = [
+    { name: "First Spark", zone: "CONTROL WING", objective: "Restore the control wing generator", generators: 1, darknessRate: 0.12, enemies: 0, palette: ["#17263a", "#24364b", "#ffc85e"], tutorial: true, description: "A quiet first shift. Learn the basics and bring one generator online." },
+    { name: "The Dark Corridor", zone: "NORTH PASSAGE", objective: "Restore 2 corridor generators", generators: 2, darknessRate: 0.2, enemies: 1, palette: ["#182535", "#263447", "#78c5ff"], description: "Long sightlines and your first shadow in the halls." },
+    { name: "Electric Trouble", zone: "TURBINE HALL", objective: "Restore 2 turbine generators", generators: 2, darknessRate: 0.23, enemies: 2, palette: ["#20243b", "#36304d", "#bf8dff"], description: "A damaged turbine has thrown the whole hall into chaos." },
+    { name: "Shadows Awake", zone: "SERVICE LEVEL", objective: "Restore 3 service generators", generators: 3, darknessRate: 0.27, enemies: 3, palette: ["#17233b", "#29304d", "#8ba6ff"], description: "More generators. More movement in the dark." },
+    { name: "The Flooded Station", zone: "PUMP CHAMBER", objective: "Restore 3 pump generators", generators: 3, darknessRate: 0.3, enemies: 3, palette: ["#102b39", "#1c4351", "#52d8dc"], description: "Water slows your escape. Watch your route and your battery." },
+    { name: "Emergency Mode", zone: "REACTOR ACCESS", objective: "Restore 3 emergency generators", generators: 3, darknessRate: 0.34, enemies: 4, palette: ["#322334", "#49303b", "#ff8c70"], description: "Emergency lights are failing. Restore power before the station goes black." },
+    { name: "Lost Underground", zone: "LOWER VAULT", objective: "Restore 4 vault generators", generators: 4, darknessRate: 0.36, enemies: 4, palette: ["#1d2140", "#30294f", "#a484ff"], description: "A maze of equipment bays with very little light." },
+    { name: "Lightning Storm", zone: "EXTERNAL GRID", objective: "Restore 4 grid generators", generators: 4, darknessRate: 0.39, enemies: 5, palette: ["#192d45", "#2b3a5b", "#75e3ff"], description: "The storm keeps knocking out your bearings and drawing attention." },
+    { name: "Last Power Source", zone: "CORE APPROACH", objective: "Restore 4 core generators", generators: 4, darknessRate: 0.42, enemies: 5, palette: ["#352335", "#4b304a", "#ffb15e"], description: "The last backup power is guarded by everything the dark has woken." },
+    { name: "Final Restoration", zone: "POWER CORE", objective: "Restore all 5 core generators", generators: 5, darknessRate: 0.45, enemies: 6, palette: ["#29233f", "#443250", "#ffe17b"], description: "One final shift. Bring the entire station back to life." }
+  ];
+  const saved = readProgress();
+  const settings = readSettings();
+  const game = {
+    state: "menu", levelIndex: 0, player: null, generators: [], items: [], enemies: [], particles: [],
+    obstacles: [], decor: [], keys: Object.create(null), camera: { x: 0, y: 0 }, time: 0,
+    darkness: 12, battery: 100, health: 100, kits: 0, score: 0, restored: 0, lastDamage: 0,
+    toastTimeout: null, tutorialStep: 0, tutorialMoved: 0, lastFrame: 0, shake: 0, levelStartScore: 0
+  };
+  let audioContext = null;
+
+  function readProgress() {
+    try {
+      const value = JSON.parse(localStorage.getItem("powerOutageProgress") || "{}");
+      const unlocked = Math.max(0, Math.min(9, Number(value.unlocked) || 0));
+      return { unlocked, completed: Math.max(unlocked, Math.min(10, Number(value.completed) || unlocked)), best: Number(value.best) || 0 };
+    } catch (error) {
+      console.warn("Progress could not be loaded.", error);
+      return { unlocked: 0, completed: 0, best: 0 };
+    }
+  }
+  function readSettings() {
+    try { return Object.assign({ shake: true, audio: false }, JSON.parse(localStorage.getItem("powerOutageSettings") || "{}")); }
+    catch (error) { console.warn("Settings could not be loaded.", error); return { shake: true, audio: false }; }
+  }
+  function saveProgress() {
+    try { localStorage.setItem("powerOutageProgress", JSON.stringify(saved)); }
+    catch (error) { showToast("Progress could not be saved on this device."); console.warn(error); }
+  }
+  function saveSettings() {
+    try { localStorage.setItem("powerOutageSettings", JSON.stringify(settings)); }
+    catch (error) { showToast("Settings could not be saved."); console.warn(error); }
+  }
+
+  function showScreen(id) {
+    screens.forEach((screen) => screen.classList.toggle("active", screen.id === id));
+  }
+  function showToast(message) {
+    const toast = $("toast");
+    toast.textContent = message;
+    toast.classList.add("show");
+    clearTimeout(game.toastTimeout);
+    game.toastTimeout = setTimeout(() => toast.classList.remove("show"), 2300);
+  }
+  function formatTime(seconds) {
+    const value = Math.floor(seconds);
+    return `${String(Math.floor(value / 60)).padStart(2, "0")}:${String(value % 60).padStart(2, "0")}`;
+  }
+  function formattedScore(value) { return String(Math.max(0, Math.floor(value))).padStart(6, "0"); }
+  function distance(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
+  function clamp(value, min, max) { return Math.max(min, Math.min(max, value)); }
+  function resizeCanvas() {
+    const bounds = canvas.getBoundingClientRect();
+    const width = Math.max(1, Math.round(bounds.width));
+    const height = Math.max(1, Math.round(bounds.height));
+    if (canvas.width !== width || canvas.height !== height) {
+      canvas.width = width;
+      canvas.height = height;
+      lightCanvas.width = width;
+      lightCanvas.height = height;
+    }
+  }
+
+  function buildLevelButtons() {
+    const grid = $("level-grid");
+    grid.replaceChildren();
+    LEVELS.forEach((level, index) => {
+      const button = document.createElement("button");
+      const unlocked = index <= saved.unlocked;
+      button.className = `level-card${unlocked ? " unlocked" : ""}`;
+      button.disabled = !unlocked;
+      button.dataset.level = String(index);
+      button.innerHTML = `<span class="level-num">SECTOR ${String(index + 1).padStart(2, "0")}</span><span class="level-name">${level.name}</span><span class="level-tag">${unlocked ? (index < saved.completed ? "✓" : "↗") : "🔒"}</span>`;
+      grid.appendChild(button);
+    });
+    $("progress-label").textContent = `${saved.completed} / 10 SECTORS RESTORED`;
+  }
+
+  function activateAudioHook() {
+    if (!settings.audio) return;
+    try {
+      const AudioContext = window.AudioContext || window.webkitAudioContext;
+      if (!AudioContext) return;
+      audioContext = audioContext || new AudioContext();
+      const oscillator = audioContext.createOscillator();
+      const gain = audioContext.createGain();
+      oscillator.type = "sine";
+      oscillator.frequency.value = 440;
+      gain.gain.setValueAtTime(0.035, audioContext.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, audioContext.currentTime + 0.12);
+      oscillator.connect(gain); gain.connect(audioContext.destination);
+      oscillator.start(); oscillator.stop(audioContext.currentTime + 0.13);
+    } catch (error) { console.warn("Audio effect unavailable.", error); }
+  }
+
+  function startLevel(index) {
+    if (index < 0 || index >= LEVELS.length || index > saved.unlocked) return;
+    game.levelIndex = index;
+    const level = LEVELS[index];
+    game.state = "playing";
+    game.time = 0; game.darkness = 12; game.battery = 100; game.health = 100;
+    game.kits = 0; game.score = 0; game.restored = 0; game.lastDamage = 0;
+    game.tutorialStep = level.tutorial ? 0 : 4;
+    game.tutorialMoved = 0; game.levelStartScore = 0;
+    game.player = { x: 105, y: 120, vx: 0, vy: 0, facing: 0, lightOn: true, walk: 0 };
+    game.generators = [];
+    game.items = [];
+    game.enemies = [];
+    game.particles = [];
+    game.obstacles = makeObstacles(index);
+    game.decor = makeDecor(index);
+    const generatorSpots = [
+      { x: 420, y: 300 }, { x: 1140, y: 255 }, { x: 465, y: 760 },
+      { x: 1215, y: 740 }, { x: 820, y: 500 }
+    ];
+    generatorSpots.slice(0, level.generators).forEach((spot, generatorIndex) => {
+      game.generators.push({ ...spot, repaired: false, pulse: Math.random() * Math.PI * 2, id: generatorIndex });
+    });
+    const kitSpots = [{ x: 200, y: 155 }, { x: 690, y: 180 }, { x: 1340, y: 340 }, { x: 265, y: 630 }, { x: 940, y: 820 }, { x: 1390, y: 860 }];
+    const batterySpots = [{ x: 285, y: 360 }, { x: 875, y: 290 }, { x: 1080, y: 595 }, { x: 585, y: 850 }, { x: 1450, y: 575 }];
+    kitSpots.slice(0, Math.min(kitSpots.length, level.generators + 1)).forEach((spot, i) => game.items.push({ ...spot, type: "kit", bob: i }));
+    batterySpots.slice(0, Math.min(5, Math.max(3, level.generators))).forEach((spot, i) => game.items.push({ ...spot, type: "battery", bob: i }));
+    for (let i = 0; i < level.enemies; i++) {
+      const positions = [{ x: 1450, y: 120 }, { x: 870, y: 180 }, { x: 780, y: 790 }, { x: 1460, y: 850 }, { x: 500, y: 485 }, { x: 1080, y: 500 }];
+      game.enemies.push({ ...positions[i], speed: 39 + index * 1.15 + Math.random() * 8, phase: Math.random() * Math.PI * 2, attack: 0 });
+    }
+    showScreen("hud-screen");
+    updateHud();
+    if (level.tutorial) {
+      updateObjective("Tutorial 1/4 · Move around with WASD or the arrow keys");
+      showToast("Welcome, operator. Move a little to start your first shift.");
+    } else {
+      updateObjective(level.objective);
+      showToast(`${level.zone} · ${level.description}`);
+    }
+  }
+
+  function makeObstacles(levelIndex) {
+    const base = [
+      { x: 720, y: 340, w: 105, h: 48 }, { x: 1000, y: 565, w: 52, h: 100 },
+      { x: 285, y: 475, w: 78, h: 50 }, { x: 1270, y: 485, w: 115, h: 42 },
+      { x: 700, y: 720, w: 80, h: 53 }
+    ];
+    return base.slice(0, 3 + Math.floor(levelIndex / 2));
+  }
+  function makeDecor(index) {
+    const result = [];
+    for (let i = 0; i < 80; i++) {
+      const x = (i * 197 + index * 113) % WORLD.width;
+      const y = (i * 131 + index * 79) % WORLD.height;
+      result.push({ x, y, type: i % 4, phase: i * 0.73 });
+    }
+    return result;
+  }
+  function updateObjective(text) { $("objective-text").textContent = text; }
+  function setTutorialStep(step) {
+    game.tutorialStep = step;
+    const text = [
+      "Tutorial 1/4 · Move around with WASD or the arrow keys",
+      "Tutorial 2/4 · Find the glowing repair kit",
+      "Tutorial 3/4 · Reach the generator marker",
+      "Tutorial 4/4 · Press E beside the generator"
+    ][step];
+    if (text) { updateObjective(text); showToast(text.replace(/^Tutorial \d\/4 · /, "")); }
+  }
+
+  function movePlayer(dx, dy, dt) {
+    const p = game.player;
+    const length = Math.hypot(dx, dy);
+    if (length > 0) {
+      dx /= length; dy /= length;
+      p.facing = Math.atan2(dy, dx);
+      p.walk += dt * 12;
+      game.tutorialMoved += Math.hypot(dx, dy) * dt * 205;
+    }
+    const speed = 205;
+    const nextX = clamp(p.x + dx * speed * dt, PLAYER_RADIUS, WORLD.width - PLAYER_RADIUS);
+    if (!collides(nextX, p.y, PLAYER_RADIUS)) p.x = nextX;
+    const nextY = clamp(p.y + dy * speed * dt, PLAYER_RADIUS, WORLD.height - PLAYER_RADIUS);
+    if (!collides(p.x, nextY, PLAYER_RADIUS)) p.y = nextY;
+  }
+  function collides(x, y, radius) {
+    return game.obstacles.some((o) => {
+      const cx = clamp(x, o.x, o.x + o.w), cy = clamp(y, o.y, o.y + o.h);
+      return Math.hypot(x - cx, y - cy) < radius + 2;
+    });
+  }
+  function updateGame(dt) {
+    if (game.state !== "playing") return;
+    const level = LEVELS[game.levelIndex];
+    game.time += dt;
+    let dx = 0, dy = 0;
+    if (game.keys.KeyW || game.keys.ArrowUp) dy -= 1;
+    if (game.keys.KeyS || game.keys.ArrowDown) dy += 1;
+    if (game.keys.KeyA || game.keys.ArrowLeft) dx -= 1;
+    if (game.keys.KeyD || game.keys.ArrowRight) dx += 1;
+    movePlayer(dx, dy, dt);
+    if (level.tutorial && game.tutorialStep === 0 && game.tutorialMoved > 85) setTutorialStep(1);
+
+    game.darkness = clamp(12 + game.time * level.darknessRate * 2.45, 12, 100);
+    if (game.player.lightOn && game.battery > 0) game.battery = Math.max(0, game.battery - dt * (0.32 + game.levelIndex * 0.045));
+    if (game.battery === 0 && game.player.lightOn) { game.player.lightOn = false; showToast("Flashlight battery empty. Find a battery."); }
+
+    for (let i = game.items.length - 1; i >= 0; i--) {
+      const item = game.items[i];
+      item.bob += dt * 2.5;
+      if (distance(game.player, item) < 30) {
+        game.items.splice(i, 1);
+        if (item.type === "kit") {
+          game.kits++; game.score += 100;
+          showToast(`Repair kit collected · ${game.kits} available`);
+          if (level.tutorial && game.tutorialStep === 1) setTutorialStep(2);
+        } else {
+          game.battery = Math.min(100, game.battery + 48);
+          if (game.battery === 0) game.player.lightOn = true;
+          game.score += 60; activateAudioHook(); showToast("Battery collected · flashlight recharged");
+        }
+        burst(item.x, item.y, item.type === "kit" ? "#76caff" : "#ffd66e", 10);
+      }
+    }
+    updateEnemies(dt);
+    updateParticles(dt);
+    game.generators.forEach((generator) => { generator.pulse += dt * 2.4; });
+    game.camera.x = clamp(game.player.x - canvas.width / 2, 0, WORLD.width - canvas.width);
+    game.camera.y = clamp(game.player.y - canvas.height / 2, 0, WORLD.height - canvas.height);
+    if (game.shake > 0) game.shake = Math.max(0, game.shake - dt * 18);
+
+    if (game.tutorialStep >= 2 && game.tutorialStep <= 3 && level.tutorial) {
+      const target = game.generators.find((g) => !g.repaired);
+      if (target && distance(game.player, target) < 100 && game.tutorialStep === 2) setTutorialStep(3);
+    }
+    updateHud();
+  }
+  function updateEnemies(dt) {
+    const intensity = game.darkness / 100;
+    for (const enemy of game.enemies) {
+      enemy.phase += dt * (1.2 + intensity);
+      enemy.attack = Math.max(0, enemy.attack - dt);
+      const range = 480 + intensity * 290;
+      const d = distance(enemy, game.player);
+      if (d < range) {
+        const speed = enemy.speed * (0.62 + intensity * 0.8);
+        const vx = (game.player.x - enemy.x) / Math.max(d, 1);
+        const vy = (game.player.y - enemy.y) / Math.max(d, 1);
+        const nx = enemy.x + vx * speed * dt, ny = enemy.y + vy * speed * dt;
+        if (!collides(nx, enemy.y, 13)) enemy.x = nx;
+        if (!collides(enemy.x, ny, 13)) enemy.y = ny;
+      }
+      if (d < 26 && enemy.attack === 0) {
+        enemy.attack = 1.1;
+        game.health = Math.max(0, game.health - (8 + game.levelIndex * 0.8));
+        if (settings.shake) game.shake = 4;
+        burst(game.player.x, game.player.y, "#ff7188", 5);
+        showToast("A shadow found you · keep moving!");
+        if (game.health <= 0) finishLevel(false);
+      }
+    }
+  }
+  function updateParticles(dt) {
+    game.particles = game.particles.filter((p) => p.life > 0);
+    game.particles.forEach((p) => { p.x += p.vx * dt; p.y += p.vy * dt; p.life -= dt; });
+  }
+  function burst(x, y, color, count) {
+    for (let i = 0; i < count; i++) {
+      const angle = Math.random() * Math.PI * 2, speed = 20 + Math.random() * 90;
+      game.particles.push({ x, y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed, life: .35 + Math.random() * .45, max: .8, color, size: 1.5 + Math.random() * 2 });
+    }
+  }
+  function interact() {
+    if (game.state !== "playing") return;
+    const generator = game.generators.find((g) => !g.repaired && distance(game.player, g) < GENERATOR_INTERACT_RADIUS);
+    if (!generator) { showToast("Move closer to a generator to interact."); return; }
+    if (game.kits <= 0) { showToast("No repair kits. Find a glowing blue supply crate."); return; }
+    game.kits--;
+    generator.repaired = true;
+    game.restored++;
+    game.score += 500 + Math.max(0, Math.floor(1000 - game.time * 2));
+    burst(generator.x, generator.y, "#ffce67", 24);
+    activateAudioHook();
+    if (game.restored >= game.generators.length) finishLevel(true);
+    else {
+      const level = LEVELS[game.levelIndex];
+      showToast(`Generator restored · ${game.generators.length - game.restored} remaining`);
+      updateObjective(`${level.objective} · ${game.restored}/${game.generators.length} restored`);
+    }
+    updateHud();
+  }
+  function finishLevel(won) {
+    if (game.state !== "playing") return;
+    game.state = won ? "won" : "lost";
+    showScreen("result-screen");
+    $("result-symbol").textContent = won ? "ϟ" : "!";
+    $("result-eyebrow").textContent = won ? "POWER RESTORED" : "SHIFT TERMINATED";
+    $("result-title").innerHTML = won ? "SECTOR <span>SECURED</span>" : "GAME <span>OVER</span>";
+    $("result-message").textContent = won
+      ? `${LEVELS[game.levelIndex].name} is back online. Your light reaches a little farther now.`
+      : "The shadows caught up. Regroup, collect supplies, and try the sector again.";
+    $("result-score").textContent = formattedScore(game.score);
+    const next = $("result-primary");
+    if (won) {
+      saved.unlocked = Math.max(saved.unlocked, Math.min(9, game.levelIndex + 1));
+      saved.completed = Math.max(saved.completed, game.levelIndex + 1);
+      saved.best = Math.max(saved.best, game.score);
+      saveProgress();
+      next.textContent = game.levelIndex === 9 ? "PLAY FINAL SECTOR AGAIN →" : "NEXT SECTOR →";
+      next.dataset.action = game.levelIndex === 9 ? "restart" : "next";
+    } else {
+      next.textContent = "TRY AGAIN →";
+      next.dataset.action = "restart";
+    }
+    buildLevelButtons();
+  }
+  function updateHud() {
+    const level = LEVELS[game.levelIndex];
+    $("hud-level-number").textContent = String(game.levelIndex + 1).padStart(2, "0");
+    $("hud-level-name").textContent = level.name.toUpperCase();
+    $("timer").textContent = formatTime(game.time);
+    $("health-value").textContent = `${Math.ceil(game.health)}%`;
+    $("battery-value").textContent = `${Math.ceil(game.battery)}%`;
+    $("darkness-value").textContent = `${Math.floor(game.darkness)}%`;
+    const threat = game.enemies.length ? clamp(Math.round(game.darkness * .7 + game.levelIndex * 4), 0, 100) : Math.floor(game.darkness * .15);
+    $("threat-value").textContent = threat < 28 ? "LOW" : threat < 62 ? "ELEVATED" : "HIGH";
+    $("kit-count").textContent = String(game.kits);
+    $("generator-count").textContent = `${game.restored} / ${game.generators.length}`;
+    $("score").textContent = formattedScore(game.score);
+    $("health-bar").style.width = `${game.health}%`;
+    $("battery-bar").style.width = `${game.battery}%`;
+    $("darkness-bar").style.width = `${game.darkness}%`;
+    $("threat-bar").style.width = `${threat}%`;
+    const nearby = game.state === "playing" && game.generators.some((g) => !g.repaired && distance(game.player, g) < GENERATOR_INTERACT_RADIUS);
+    $("interaction-prompt").classList.toggle("visible", nearby);
+  }
+
+  function draw() {
+    const width = canvas.width, height = canvas.height;
+    ctx.clearRect(0, 0, width, height);
+    if (game.state === "playing" || game.state === "paused" || game.state === "won" || game.state === "lost") {
+      drawWorld();
+    } else drawAmbient();
+  }
+  function drawAmbient() {
+    const w = canvas.width, h = canvas.height, t = performance.now() / 1000;
+    const gradient = ctx.createLinearGradient(0, 0, w, h);
+    gradient.addColorStop(0, "#111b31"); gradient.addColorStop(1, "#080d19");
+    ctx.fillStyle = gradient; ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = "rgba(111,153,219,.07)"; ctx.lineWidth = 1;
+    for (let x = 0; x < w; x += 44) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke(); }
+    for (let y = 0; y < h; y += 44) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke(); }
+    const x = w * (.72 + Math.sin(t * .17) * .04), y = h * (.34 + Math.sin(t * .27) * .03);
+    const glow = ctx.createRadialGradient(x, y, 4, x, y, h * .38);
+    glow.addColorStop(0, "rgba(255,195,99,.3)"); glow.addColorStop(.24, "rgba(112,114,221,.13)"); glow.addColorStop(1, "transparent");
+    ctx.fillStyle = glow; ctx.fillRect(0, 0, w, h);
+    for (let i = 0; i < 9; i++) {
+      const bx = w * (.54 + i * .052), bh = h * (.15 + ((i * 17) % 28) / 100);
+      ctx.fillStyle = i % 3 ? "rgba(20,33,55,.9)" : "rgba(30,46,73,.8)";
+      ctx.fillRect(bx, h - bh, 22 + (i % 3) * 9, bh);
+      if (Math.sin(t * 2 + i) > .3) { ctx.fillStyle = "rgba(89,190,255,.55)"; ctx.fillRect(bx + 7, h - bh + 15, 4, 5); }
+    }
+    ctx.fillStyle = "rgba(7,12,23,.68)"; ctx.fillRect(0, h * .78, w, h * .22);
+  }
+
+  function drawWorld() {
+    const cam = game.camera;
+    const shakeX = game.shake ? (Math.random() - .5) * game.shake : 0;
+    const shakeY = game.shake ? (Math.random() - .5) * game.shake : 0;
+    ctx.save(); ctx.translate(-cam.x + shakeX, -cam.y + shakeY);
+    drawFloor();
+    drawDecor();
+    drawObstacles();
+    drawItems();
+    drawGenerators();
+    drawEnemies();
+    drawPlayer();
+    drawParticles();
+    ctx.restore();
+    drawDarknessOverlay();
+    drawVisiblePlayer();
+    drawVignette();
+  }
+  function drawFloor() {
+    const palette = LEVELS[game.levelIndex].palette;
+    ctx.fillStyle = palette[0]; ctx.fillRect(0, 0, WORLD.width, WORLD.height);
+    ctx.strokeStyle = "rgba(131,164,203,.075)"; ctx.lineWidth = 1;
+    for (let x = 0; x <= WORLD.width; x += 80) {
+      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, WORLD.height); ctx.stroke();
+    }
+    for (let y = 0; y <= WORLD.height; y += 80) {
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(WORLD.width, y); ctx.stroke();
+    }
+    ctx.strokeStyle = "rgba(121,160,209,.17)"; ctx.lineWidth = 8; ctx.strokeRect(4, 4, WORLD.width - 8, WORLD.height - 8);
+    ctx.strokeStyle = "rgba(121,160,209,.07)"; ctx.lineWidth = 1;
+    for (let x = 0; x < WORLD.width; x += 320) {
+      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, 30); ctx.stroke();
+    }
+  }
+  function drawDecor() {
+    const palette = LEVELS[game.levelIndex].palette;
+    for (const detail of game.decor) {
+      ctx.globalAlpha = .32 + .15 * Math.sin(game.time + detail.phase);
+      if (detail.type === 0) {
+        ctx.fillStyle = palette[1]; ctx.fillRect(detail.x, detail.y, 22, 3);
+        ctx.fillStyle = "rgba(160,194,225,.36)"; ctx.fillRect(detail.x + 3, detail.y - 2, 2, 7);
+      } else if (detail.type === 1) {
+        ctx.fillStyle = "#1c2639"; ctx.fillRect(detail.x, detail.y, 24, 16);
+        ctx.fillStyle = "rgba(107,131,171,.6)"; ctx.fillRect(detail.x + 3, detail.y + 3, 18, 2);
+      } else if (detail.type === 2) {
+        ctx.strokeStyle = "#61738e"; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(detail.x, detail.y, 8, 0, Math.PI * 1.7); ctx.stroke();
+      } else {
+        ctx.fillStyle = "rgba(90,116,151,.55)"; ctx.fillRect(detail.x, detail.y, 8, 2);
+      }
+      ctx.globalAlpha = 1;
+    }
+  }
+  function drawObstacles() {
+    for (const o of game.obstacles) {
+      ctx.fillStyle = "rgba(0,0,0,.24)"; ctx.fillRect(o.x + 5, o.y + 7, o.w, o.h);
+      ctx.fillStyle = "#1d2a3e"; ctx.fillRect(o.x, o.y, o.w, o.h);
+      ctx.strokeStyle = "rgba(132,166,208,.26)"; ctx.lineWidth = 2; ctx.strokeRect(o.x + 1, o.y + 1, o.w - 2, o.h - 2);
+      ctx.fillStyle = "rgba(123,158,198,.17)"; ctx.fillRect(o.x + 5, o.y + 6, o.w - 10, 3);
+      ctx.strokeStyle = "rgba(123,158,198,.12)"; ctx.lineWidth = 1;
+      for (let x = o.x + 17; x < o.x + o.w - 8; x += 23) { ctx.beginPath(); ctx.moveTo(x, o.y + 10); ctx.lineTo(x, o.y + o.h - 8); ctx.stroke(); }
+    }
+  }
+  function drawItems() {
+    for (const item of game.items) {
+      const y = item.y + Math.sin(item.bob) * 4;
+      ctx.save(); ctx.translate(item.x, y);
+      const color = item.type === "kit" ? "#67c8ff" : "#ffd56d";
+      ctx.globalAlpha = .18; ctx.fillStyle = color; ctx.beginPath(); ctx.arc(0, 0, 27, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = .95; ctx.shadowColor = color; ctx.shadowBlur = 14;
+      if (item.type === "kit") {
+        ctx.fillStyle = "#203d57"; roundedRect(-12, -10, 24, 20, 4); ctx.fill();
+        ctx.strokeStyle = color; ctx.lineWidth = 2; roundedRect(-12, -10, 24, 20, 4); ctx.stroke();
+        ctx.fillStyle = color; ctx.fillRect(-2, -6, 4, 12); ctx.fillRect(-6, -2, 12, 4);
+      } else {
+        ctx.fillStyle = "#4b402a"; roundedRect(-8, -13, 16, 26, 4); ctx.fill();
+        ctx.strokeStyle = color; ctx.lineWidth = 2; roundedRect(-8, -13, 16, 26, 4); ctx.stroke();
+        ctx.fillStyle = color; ctx.fillRect(-3, -9, 6, 2); ctx.fillRect(-3, 7, 6, 2);
+      }
+      ctx.restore();
+    }
+  }
+  function drawGenerators() {
+    for (const g of game.generators) {
+      const color = g.repaired ? "#ffd46e" : "#62bbf7";
+      const pulse = 1 + Math.sin(g.pulse) * .1;
+      ctx.save(); ctx.translate(g.x, g.y); ctx.scale(pulse, pulse);
+      ctx.globalAlpha = g.repaired ? .16 : .12; ctx.fillStyle = color; ctx.beginPath(); ctx.arc(0, 0, 45, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = 1; ctx.fillStyle = "#151e2c"; roundedRect(-23, -29, 46, 58, 6); ctx.fill();
+      ctx.strokeStyle = g.repaired ? "rgba(255,212,110,.8)" : "rgba(108,192,246,.7)"; ctx.lineWidth = 2; roundedRect(-23, -29, 46, 58, 6); ctx.stroke();
+      ctx.fillStyle = g.repaired ? "#f5bc55" : "#45586f"; ctx.fillRect(-15, -20, 30, 7);
+      ctx.fillStyle = g.repaired ? "#ffe596" : "#58b9f5"; ctx.shadowColor = color; ctx.shadowBlur = 11;
+      ctx.beginPath(); ctx.arc(0, 1, 7, 0, Math.PI * 2); ctx.fill();
+      ctx.shadowBlur = 0; ctx.fillStyle = "#657892"; ctx.fillRect(-15, 15, 30, 4);
+      if (!g.repaired) {
+        ctx.fillStyle = "#b9d8f6"; ctx.font = "10px DM Mono, monospace"; ctx.textAlign = "center";
+        ctx.fillText("GENERATOR", 0, -39);
+        ctx.beginPath(); ctx.moveTo(0, -51); ctx.lineTo(5, -43); ctx.lineTo(0, -43); ctx.lineTo(4, -35); ctx.lineTo(-4, -43); ctx.lineTo(0, -43); ctx.closePath(); ctx.fill();
+      }
+      ctx.restore();
+    }
+  }
+  function drawEnemies() {
+    for (const e of game.enemies) {
+      const wobble = Math.sin(e.phase * 2) * 3;
+      ctx.save(); ctx.translate(e.x, e.y);
+      ctx.globalAlpha = .2; ctx.fillStyle = "#b74bff"; ctx.beginPath(); ctx.arc(0, 0, 24, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = .9; ctx.fillStyle = "#161324"; ctx.beginPath(); ctx.ellipse(0, 0, 12, 16 + wobble * .2, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = "#31203e"; ctx.beginPath(); ctx.moveTo(-8, 4); ctx.lineTo(-14, 17); ctx.lineTo(-3, 13); ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(8, 4); ctx.lineTo(14, 17); ctx.lineTo(3, 13); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = "#ff7189"; ctx.shadowColor = "#ff466d"; ctx.shadowBlur = 8;
+      ctx.fillRect(-6, -4, 3, 2); ctx.fillRect(3, -4, 3, 2);
+      ctx.restore();
+    }
+  }
+  function drawPlayer() {
+    const p = game.player;
+    if (!p) return;
+    ctx.save(); ctx.translate(p.x, p.y);
+    ctx.fillStyle = "rgba(0,0,0,.36)"; ctx.beginPath(); ctx.ellipse(0, 12, 11, 5, 0, 0, Math.PI * 2); ctx.fill();
+    const step = Math.sin(p.walk) * 2;
+    ctx.fillStyle = "#3477a8"; roundedRect(-9, -5 + step, 18, 19, 6); ctx.fill();
+    ctx.fillStyle = "#a9e3ff"; ctx.beginPath(); ctx.arc(0, -9, 8, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#183451"; ctx.beginPath(); ctx.arc(0, -9, 7, Math.PI, 0); ctx.fill();
+    ctx.fillStyle = "#ffcc67"; ctx.shadowColor = "#ffc957"; ctx.shadowBlur = 11;
+    ctx.beginPath(); ctx.arc(7, -1, 3, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
+  function drawParticles() {
+    for (const p of game.particles) {
+      ctx.globalAlpha = clamp(p.life / p.max, 0, 1); ctx.fillStyle = p.color;
+      ctx.beginPath(); ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+  function drawDarknessOverlay() {
+    const w = canvas.width, h = canvas.height, p = game.player, c = game.camera;
+    const darkness = game.darkness;
+    lightCtx.clearRect(0, 0, w, h);
+    lightCtx.fillStyle = `rgba(3, 6, 16, ${0.54 + darkness * .0035})`;
+    lightCtx.fillRect(0, 0, w, h);
+    lightCtx.globalCompositeOperation = "destination-out";
+    if (p && p.lightOn && game.battery > 0) {
+      const x = p.x - c.x, y = p.y - c.y;
+      const radius = 150 + game.battery * .52;
+      const beam = lightCtx.createRadialGradient(x, y, 9, x, y, radius);
+      beam.addColorStop(0, "rgba(0,0,0,.98)"); beam.addColorStop(.52, "rgba(0,0,0,.92)"); beam.addColorStop(1, "rgba(0,0,0,0)");
+      lightCtx.fillStyle = beam; lightCtx.beginPath(); lightCtx.arc(x, y, radius, 0, Math.PI * 2); lightCtx.fill();
+      const coneX = x + Math.cos(p.facing) * radius * .42, coneY = y + Math.sin(p.facing) * radius * .42;
+      const cone = lightCtx.createRadialGradient(coneX, coneY, 8, coneX, coneY, radius * .8);
+      cone.addColorStop(0, "rgba(0,0,0,.5)"); cone.addColorStop(1, "rgba(0,0,0,0)");
+      lightCtx.fillStyle = cone; lightCtx.beginPath(); lightCtx.arc(coneX, coneY, radius * .8, 0, Math.PI * 2); lightCtx.fill();
+    } else {
+      const x = p ? p.x - c.x : w / 2, y = p ? p.y - c.y : h / 2;
+      const glow = lightCtx.createRadialGradient(x, y, 4, x, y, 75);
+      glow.addColorStop(0, "rgba(0,0,0,.62)"); glow.addColorStop(1, "rgba(0,0,0,0)");
+      lightCtx.fillStyle = glow; lightCtx.beginPath(); lightCtx.arc(x, y, 75, 0, Math.PI * 2); lightCtx.fill();
+    }
+    lightCtx.globalCompositeOperation = "source-over";
+    ctx.drawImage(lightCanvas, 0, 0);
+    if (p && p.lightOn && game.battery > 0) {
+      const x = p.x - c.x, y = p.y - c.y, radius = 150 + game.battery * .52;
+      const glow = ctx.createRadialGradient(x, y, 0, x, y, radius * .68);
+      glow.addColorStop(0, "rgba(255,211,137,.12)"); glow.addColorStop(.45, "rgba(114,185,255,.045)"); glow.addColorStop(1, "rgba(90,153,255,0)");
+      ctx.fillStyle = glow; ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+    }
+    ctx.fillStyle = "rgba(72,113,180,.12)";
+    for (const item of game.items) {
+      const x = item.x - c.x, y = item.y - c.y;
+      ctx.beginPath(); ctx.arc(x, y, 3, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+  function drawVisiblePlayer() {
+    if (!game.player) return;
+    ctx.save();
+    ctx.translate(-game.camera.x, -game.camera.y);
+    drawPlayer();
+    ctx.restore();
+  }
+  function drawVignette() {
+    const w = canvas.width, h = canvas.height;
+    const vignette = ctx.createRadialGradient(w / 2, h / 2, h * .25, w / 2, h / 2, h * .78);
+    vignette.addColorStop(.45, "rgba(0,0,0,0)"); vignette.addColorStop(1, "rgba(0,0,0,.34)");
+    ctx.fillStyle = vignette; ctx.fillRect(0, 0, w, h);
+  }
+  function roundedRect(x, y, w, h, r) {
+    ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+  }
+
+  function handleAction(action) {
+    switch (action) {
+      case "play": startLevel(game.levelIndex <= saved.unlocked ? game.levelIndex : saved.unlocked); break;
+      case "how": showScreen("how-screen"); break;
+      case "levels": buildLevelButtons(); showScreen("levels-screen"); break;
+      case "settings": syncSettings(); showScreen("settings-screen"); break;
+      case "menu": game.state = "menu"; showScreen("menu-screen"); break;
+      case "pause":
+        if (game.state === "playing") { game.state = "paused"; showScreen("pause-screen"); }
+        break;
+      case "resume":
+        if (game.state === "paused") { game.state = "playing"; showScreen("hud-screen"); }
+        break;
+      case "restart": startLevel(game.levelIndex); break;
+      case "next": startLevel(Math.min(game.levelIndex + 1, saved.unlocked)); break;
+      default: break;
+    }
+  }
+  function syncSettings() {
+    $("shake-toggle").setAttribute("aria-pressed", String(settings.shake));
+    $("shake-toggle").textContent = settings.shake ? "ON" : "OFF";
+    $("audio-toggle").setAttribute("aria-pressed", String(settings.audio));
+    $("audio-toggle").textContent = settings.audio ? "ON" : "OFF";
+  }
+  document.addEventListener("click", (event) => {
+    const action = event.target.closest("[data-action]");
+    if (action) { handleAction(action.dataset.action); return; }
+    const levelButton = event.target.closest("[data-level]");
+    if (levelButton && !levelButton.disabled) startLevel(Number(levelButton.dataset.level));
+  });
+  $("shake-toggle").addEventListener("click", () => { settings.shake = !settings.shake; saveSettings(); syncSettings(); });
+  $("audio-toggle").addEventListener("click", () => { settings.audio = !settings.audio; saveSettings(); syncSettings(); if (settings.audio) activateAudioHook(); });
+  $("brand-home").addEventListener("click", (event) => { event.preventDefault(); handleAction("menu"); });
+
+  document.addEventListener("keydown", (event) => {
+    if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"].includes(event.code)) event.preventDefault();
+    if (event.code === "Escape" || event.code === "KeyP") {
+      if (game.state === "playing") handleAction("pause");
+      else if (game.state === "paused") handleAction("resume");
+      return;
+    }
+    if (event.code === "KeyE" && !event.repeat) interact();
+    if (event.code === "KeyF" && !event.repeat && game.state === "playing") {
+      if (game.battery <= 0) showToast("Your flashlight is out of charge.");
+      else { game.player.lightOn = !game.player.lightOn; showToast(game.player.lightOn ? "Flashlight on" : "Flashlight off"); }
+    }
+    game.keys[event.code] = true;
+  });
+  document.addEventListener("keyup", (event) => { game.keys[event.code] = false; });
+  window.addEventListener("blur", () => { game.keys = Object.create(null); if (game.state === "playing") handleAction("pause"); });
+  window.addEventListener("resize", resizeCanvas);
+
+  function frame(timestamp) {
+    const dt = Math.min(.04, (timestamp - (game.lastFrame || timestamp)) / 1000);
+    game.lastFrame = timestamp;
+    updateGame(dt);
+    draw();
+    if (game.state === "playing") $("timer").textContent = formatTime(game.time);
+    requestAnimationFrame(frame);
+  }
+  buildLevelButtons();
+  syncSettings();
+  resizeCanvas();
+  requestAnimationFrame(frame);
+})();

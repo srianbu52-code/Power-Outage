@@ -17,7 +17,7 @@
   const PLAYER_DECELERATION = 1800;
   const LEVELS = [
     { name: "First Spark", zone: "RESEARCH WING", objective: "Repair the main generator and reach the exit", generators: 1, darknessRate: 0.12, enemies: 0, palette: ["#17263a", "#24364b", "#ffc85e"], tutorial: true, description: "A quiet first shift. Learn the basics and bring one generator online." },
-    { name: "The Dark Corridor", zone: "NORTH PASSAGE", objective: "Restore 2 corridor generators", generators: 2, darknessRate: 0.2, enemies: 1, palette: ["#182535", "#263447", "#78c5ff"], description: "Long sightlines and your first shadow in the halls." },
+    { name: "The Dark Corridor", zone: "NORTH PASSAGE", objective: "Restore 2 corridor generators", generators: 2, darknessRate: 0.16, enemies: 1, palette: ["#182535", "#263447", "#78c5ff"], description: "Long sightlines and your first shadow in the halls." },
     { name: "Electric Trouble", zone: "TURBINE HALL", objective: "Restore 2 turbine generators", generators: 2, darknessRate: 0.23, enemies: 2, palette: ["#20243b", "#36304d", "#bf8dff"], description: "A damaged turbine has thrown the whole hall into chaos." },
     { name: "Shadows Awake", zone: "SERVICE LEVEL", objective: "Restore 3 service generators", generators: 3, darknessRate: 0.27, enemies: 3, palette: ["#17233b", "#29304d", "#8ba6ff"], description: "More generators. More movement in the dark." },
     { name: "The Flooded Station", zone: "PUMP CHAMBER", objective: "Restore 3 pump generators", generators: 3, darknessRate: 0.3, enemies: 3, palette: ["#102b39", "#1c4351", "#52d8dc"], description: "Water slows your escape. Watch your route and your battery." },
@@ -40,7 +40,7 @@
   const settings = readSettings();
   const game = {
     state: "menu", levelIndex: 0, player: null, generators: [], items: [], doors: [], enemies: [], particles: [],
-    world: WORLD, obstacles: [], walls: [], furniture: [], stationLights: [], decor: [], exit: null,
+    world: WORLD, obstacles: [], walls: [], furniture: [], stationLights: [], corridorLights: [], emergencyZones: [], hazard: null, decor: [], exit: null,
     keys: Object.create(null), camera: { x: 0, y: 0 }, time: 0,
     flashlight: null, repair: null, darkness: 12, battery: 100, lowBatteryWarned: false, stationPower: 0, stationPowerTarget: 0,
     health: 100, lowHealthWarned: false, kits: 0, inventory: { batteries: 0, energyCells: 0, keycards: 0, supplies: 0 }, score: 0, restored: 0, bonusSummary: null, lastDamage: 0,
@@ -141,9 +141,22 @@
     game.kits = 0; game.inventory = { batteries: 0, energyCells: 0, keycards: 0, supplies: 0 };
     game.score = 0; game.restored = 0; game.bonusSummary = null; game.lastDamage = 0;
     game.world = index === 0 ? { width: 960, height: 680 } : WORLD;
-    game.walls = index === 0 ? makeFirstSparkWalls() : [];
-    game.furniture = index === 0 ? makeFirstSparkFurniture() : [];
+    game.walls = index === 0 ? makeFirstSparkWalls() : index === 1 ? makeDarkCorridorWalls() : [];
+    game.furniture = index === 0 ? makeFirstSparkFurniture() : index === 1 ? makeDarkCorridorFurniture() : [];
     game.stationLights = index === 0 ? [{ x: 72, y: 48 }, { x: 500, y: 320 }, { x: 850, y: 50 }, { x: 875, y: 450 }] : [];
+    game.corridorLights = index === 1 ? [
+      { x: 180, y: 115, phase: 1.4, period: 7.2, outage: 1.8 },
+      { x: 590, y: 410, phase: 3.7, period: 6.4, outage: 1.6 },
+      { x: 1040, y: 405, phase: 0.6, period: 7.8, outage: 2 },
+      { x: 1450, y: 685, phase: 4.9, period: 6.8, outage: 1.7 },
+      { x: 810, y: 875, phase: 2.2, period: 7.5, outage: 1.7 }
+    ] : [];
+    game.emergencyZones = index === 1
+      ? [{ x: 800, y: 410, radius: 150 }, { x: 1260, y: 700, radius: 145 }]
+      : [];
+    game.hazard = index === 1
+      ? { x: 700, y: 266, w: 200, h: 84, active: false, warningCycle: -1 }
+      : null;
     game.stationPower = 0;
     game.stationPowerTarget = 0;
     game.repair = null;
@@ -157,10 +170,14 @@
     game.items = [];
     game.enemies = [];
     game.particles = [];
-    game.obstacles = index === 0 ? [] : makeObstacles(index);
+    game.obstacles = index <= 1 ? [] : makeObstacles(index);
     game.decor = makeDecor(index);
     game.doors = index >= 2 ? [{ x: 1300, y: 610, w: 30, h: 100, locked: true }] : [];
-    game.exit = index === 0 ? { door: { x: 690, y: 110, w: 20, h: 70 }, x: 850, y: 130, unlocked: false } : null;
+    game.exit = index === 0
+      ? { door: { x: 690, y: 110, w: 20, h: 70 }, x: 850, y: 130, unlocked: false }
+      : index === 1
+        ? { door: { x: 780, y: 812, w: 60, h: 18 }, x: 810, y: 910, unlocked: false }
+        : null;
     if (index >= 2) {
       game.obstacles.push(
         { x: 1300, y: 420, w: 300, h: 28 }, { x: 1300, y: 900, w: 300, h: 28 },
@@ -168,19 +185,30 @@
         { x: 1300, y: 710, w: 30, h: 190 }
       );
     }
-    const generatorSpots = index === 0 ? [{ x: 480, y: 430 }] : [
+    const generatorSpots = index === 0 ? [{ x: 480, y: 430 }] : index === 1 ? [
+      { x: 800, y: 410 }, { x: 1260, y: 700 }
+    ] : [
       { x: 420, y: 300 }, { x: 1140, y: 255 }, { x: 465, y: 760 },
       { x: 1215, y: 740 }, { x: 820, y: 500 }
     ];
     generatorSpots.slice(0, level.generators).forEach((spot, generatorIndex) => {
       game.generators.push({ ...spot, repaired: false, pulse: Math.random() * Math.PI * 2, id: generatorIndex, style: (index + generatorIndex) % 3 });
     });
-    const kitSpots = index === 0 ? [{ x: 250, y: 220 }] : [{ x: 200, y: 155 }, { x: 690, y: 180 }, { x: 1340, y: 340 }, { x: 265, y: 630 }, { x: 940, y: 820 }, { x: 1390, y: 860 }];
-    const batterySpots = index === 0 ? [{ x: 155, y: 165 }, { x: 620, y: 550 }, { x: 810, y: 220 }] : [{ x: 285, y: 360 }, { x: 875, y: 290 }, { x: 1080, y: 595 }, { x: 585, y: 850 }, { x: 1450, y: 575 }, { x: 520, y: 910 }, { x: 1510, y: 250 }];
+    const kitSpots = index === 0 ? [{ x: 250, y: 220 }] : index === 1
+      ? [{ x: 300, y: 120 }, { x: 920, y: 365 }, { x: 1260, y: 630 }]
+      : [{ x: 200, y: 155 }, { x: 690, y: 180 }, { x: 1340, y: 340 }, { x: 265, y: 630 }, { x: 940, y: 820 }, { x: 1390, y: 860 }];
+    const batterySpots = index === 0
+      ? [{ x: 155, y: 165 }, { x: 620, y: 550 }, { x: 810, y: 220 }]
+      : index === 1
+        ? [{ x: 430, y: 145 }, { x: 1080, y: 365 }, { x: 1450, y: 700 }, { x: 520, y: 900 }]
+        : [{ x: 285, y: 360 }, { x: 875, y: 290 }, { x: 1080, y: 595 }, { x: 585, y: 850 }, { x: 1450, y: 575 }, { x: 520, y: 910 }, { x: 1510, y: 250 }];
     const addItem = (type, spot, bob, hidden = false) => game.items.push({ ...spot, type, bob, hidden });
     kitSpots.slice(0, Math.min(kitSpots.length, level.tutorial ? 1 : level.generators + 1)).forEach((spot, i) => addItem("kit", spot, i));
     const batteryCount = level.tutorial ? 3 : Math.min(5, Math.max(3, level.generators));
-    for (let i = 0; i < batteryCount; i++) addItem("battery", batterySpots[(i + index) % batterySpots.length], i);
+    for (let i = 0; i < batteryCount; i++) {
+      const spotIndex = index === 1 ? i : (i + index) % batterySpots.length;
+      addItem("battery", batterySpots[spotIndex], i);
+    }
     const energySpots = [{ x: 1500, y: 120 }, { x: 80, y: 890 }, { x: 1080, y: 870 }, { x: 570, y: 520 }];
     if (index >= 1) addItem("energy", energySpots[index % energySpots.length], 0);
     if (index >= 2) {
@@ -195,7 +223,9 @@
     }
     for (let i = 0; i < level.enemies; i++) {
       const positions = [{ x: 1450, y: 120 }, { x: 870, y: 180 }, { x: 780, y: 790 }, { x: 1460, y: 850 }, { x: 500, y: 485 }, { x: 1080, y: 500 }];
-      game.enemies.push({ ...positions[i], speed: 39 + index * 1.15 + Math.random() * 8, phase: Math.random() * Math.PI * 2, attack: 0 });
+      const position = index === 1 ? { x: 1450, y: 420 } : positions[i];
+      const speed = index === 1 ? 25 + Math.random() * 4 : 39 + index * 1.15 + Math.random() * 8;
+      game.enemies.push({ ...position, speed, phase: Math.random() * Math.PI * 2, attack: 0 });
     }
     showScreen("hud-screen");
     updateHud();
@@ -236,6 +266,29 @@
       { x: 788, y: 216, w: 78, h: 24, type: "desk" }
     ];
   }
+  function makeDarkCorridorWalls() {
+    return [
+      { x: 0, y: 0, w: 1600, h: 20 }, { x: 0, y: 0, w: 20, h: 1000 },
+      { x: 1580, y: 0, w: 20, h: 1000 }, { x: 0, y: 980, w: 1600, h: 20 },
+      { x: 20, y: 250, w: 640, h: 24 }, { x: 940, y: 250, w: 640, h: 24 },
+      { x: 20, y: 550, w: 1160, h: 24 }, { x: 1340, y: 550, w: 240, h: 24 },
+      { x: 20, y: 820, w: 700, h: 24 }, { x: 900, y: 820, w: 680, h: 24 },
+      { x: 350, y: 274, w: 22, h: 150 }, { x: 1450, y: 274, w: 22, h: 150 },
+      { x: 350, y: 574, w: 22, h: 170 }, { x: 1450, y: 574, w: 22, h: 170 }
+    ];
+  }
+  function makeDarkCorridorFurniture() {
+    return [
+      { x: 110, y: 340, w: 86, h: 32, type: "console" },
+      { x: 300, y: 440, w: 58, h: 70, type: "rack" },
+      { x: 1100, y: 300, w: 84, h: 34, type: "console" },
+      { x: 1450, y: 390, w: 62, h: 76, type: "rack" },
+      { x: 250, y: 650, w: 90, h: 34, type: "crate" },
+      { x: 590, y: 700, w: 70, h: 62, type: "rack" },
+      { x: 1370, y: 600, w: 82, h: 32, type: "console" },
+      { x: 132, y: 850, w: 92, h: 30, type: "crate" }
+    ];
+  }
   function makeDecor(index) {
     const result = [];
     const count = index === 0 ? 28 : 80;
@@ -262,7 +315,12 @@
       p.facing = Math.atan2(dy, dx);
     }
     recoverPlayerPosition(p);
-    const targetVx = dx * PLAYER_SPEED, targetVy = dy * PLAYER_SPEED;
+    const hazard = game.hazard;
+    const inSurgeZone = hazard && hazard.active &&
+      p.x >= hazard.x && p.x <= hazard.x + hazard.w &&
+      p.y >= hazard.y && p.y <= hazard.y + hazard.h;
+    const speedScale = inSurgeZone ? .55 : 1;
+    const targetVx = dx * PLAYER_SPEED * speedScale, targetVy = dy * PLAYER_SPEED * speedScale;
     const acceleration = length > 0 ? PLAYER_ACCELERATION : PLAYER_DECELERATION;
     p.vx = approach(p.vx, targetVx, acceleration * dt);
     p.vy = approach(p.vy, targetVy, acceleration * dt);
@@ -343,6 +401,18 @@
     if (game.state !== "playing") return;
     const level = LEVELS[game.levelIndex];
     game.time += dt;
+    if (game.hazard) {
+      const phase = game.time % 16;
+      const cycle = Math.floor(game.time / 16);
+      if (phase >= 7 && phase < 10 && game.hazard.warningCycle !== cycle) {
+        game.hazard.warningCycle = cycle;
+        showToast("CONDUIT SURGE WARNING · Cross the marked strip carefully");
+      }
+      const surgeActive = phase >= 10 && phase < 13;
+      if (surgeActive && !game.hazard.active) showToast("LIVE CONDUIT · Movement slows inside the marked hazard zone");
+      if (!surgeActive && game.hazard.active) showToast("Conduit surge passed · corridor clear");
+      game.hazard.active = surgeActive;
+    }
     let dx = 0, dy = 0;
     if (game.keys.KeyW || game.keys.ArrowUp) dy -= 1;
     if (game.keys.KeyS || game.keys.ArrowDown) dy += 1;
@@ -355,7 +425,7 @@
     game.darkness = level.tutorial
       ? clamp(12 + game.time * 0.025, 12, 30)
       : clamp(12 + game.time * level.darknessRate * 2.45, 12, 100);
-    if (level.tutorial && game.stationPower < game.stationPowerTarget) {
+    if ((level.tutorial || game.levelIndex === 1) && game.stationPower < game.stationPowerTarget) {
       game.stationPower = Math.min(game.stationPowerTarget, game.stationPower + dt * .22);
     }
     if (game.player.lightOn && game.battery > 0) {
@@ -389,9 +459,13 @@
       const target = game.generators.find((g) => !g.repaired);
       if (target && distance(game.player, target) < 100) setTutorialStep(4);
     }
-    if (level.tutorial && game.tutorialStep === 6 && game.exit && game.exit.unlocked && distance(game.player, game.exit) < 40) {
-      setTutorialStep(7, false);
-      updateObjective("Research station restored · mission complete");
+    if (game.exit && game.exit.unlocked && distance(game.player, game.exit) < 55) {
+      if (level.tutorial) {
+        setTutorialStep(7, false);
+        updateObjective("Research station restored · mission complete");
+      } else {
+        updateObjective(`${game.generators.length}/${game.generators.length} generators restored · exit reached`);
+      }
       burst(game.exit.x, game.exit.y, "#ffe17b", 48);
       updateHud();
       finishLevel(true);
@@ -401,22 +475,24 @@
   }
   function updateEnemies(dt) {
     const intensity = game.darkness / 100;
+    const levelTwo = game.levelIndex === 1;
+    const inEmergencyZone = (point) => levelTwo && game.emergencyZones.some((zone) => distance(point, zone) < zone.radius * .82);
     for (const enemy of game.enemies) {
       enemy.phase += dt * (1.2 + intensity);
       enemy.attack = Math.max(0, enemy.attack - dt);
-      const range = 480 + intensity * 290;
+      const range = levelTwo ? 330 + intensity * 140 : 480 + intensity * 290;
       const d = distance(enemy, game.player);
       if (d < range) {
-        const speed = enemy.speed * (0.62 + intensity * 0.8);
+        const speed = enemy.speed * (levelTwo ? .48 + intensity * .2 : 0.62 + intensity * 0.8);
         const vx = (game.player.x - enemy.x) / Math.max(d, 1);
         const vy = (game.player.y - enemy.y) / Math.max(d, 1);
         const nx = enemy.x + vx * speed * dt, ny = enemy.y + vy * speed * dt;
-        if (!collides(nx, enemy.y, 13)) enemy.x = nx;
-        if (!collides(enemy.x, ny, 13)) enemy.y = ny;
+        if (!inEmergencyZone(enemy) && !inEmergencyZone({ x: nx, y: enemy.y }) && !collides(nx, enemy.y, 13)) enemy.x = nx;
+        if (!inEmergencyZone(enemy) && !inEmergencyZone({ x: enemy.x, y: ny }) && !collides(enemy.x, ny, 13)) enemy.y = ny;
       }
-      if (d < 26 && enemy.attack === 0) {
-        enemy.attack = 1.1;
-        game.health = Math.max(0, game.health - (8 + game.levelIndex * 0.8));
+      if (d < 26 && enemy.attack === 0 && !inEmergencyZone(game.player)) {
+        enemy.attack = levelTwo ? 1.6 : 1.1;
+        game.health = Math.max(0, game.health - (levelTwo ? 5 : 8 + game.levelIndex * 0.8));
         if (settings.shake) game.shake = 4;
         burst(game.player.x, game.player.y, "#ff7188", 5);
         showToast("A shadow found you · keep moving!");
@@ -686,6 +762,20 @@
       updateHud();
       return;
     }
+    if (game.levelIndex === 1) {
+      game.stationPowerTarget = game.restored / game.generators.length;
+      if (game.restored >= game.generators.length) {
+        if (game.exit) game.exit.unlocked = true;
+        game.score += 300;
+        updateObjective("2/2 backup generators online · reach the emergency exit");
+        showToast("BACKUP GRID RESTORED · +300 BONUS · Emergency exit unlocked");
+      } else {
+        updateObjective(`Restore both corridor generators · ${game.generators.length - game.restored} remaining`);
+        showToast(`BACKUP GENERATOR ${game.restored}/2 ONLINE · One unit remains`);
+      }
+      updateHud();
+      return;
+    }
     if (game.restored >= game.generators.length) finishLevel(true);
     else {
       const level = LEVELS[game.levelIndex];
@@ -699,7 +789,7 @@
     if (game.state !== "playing") return;
     const targetTime = 180 + game.levelIndex * 30;
     if (won) {
-      const mission = 500 + game.generators.length * 200;
+      const mission = 500 + game.generators.length * 200 + (game.levelIndex === 1 ? 300 : 0);
       const efficiency = Math.max(0, Math.floor((targetTime - game.time) * 2));
       const exploration = game.inventory.energyCells * 125;
       const survival = Math.round(game.health * 5);
@@ -806,7 +896,7 @@
       !(level.tutorial && item.type === "battery" && game.tutorialStep < 2));
     const nearbyDoor = game.state === "playing" && game.doors.find((door) => door.locked && distance(game.player, { x: door.x + door.w / 2, y: door.y + door.h / 2 }) < 82);
     const nearbyGenerator = game.state === "playing" && game.generators.some((g) => !g.repaired && distance(game.player, g) < GENERATOR_INTERACT_RADIUS);
-    const nearbyExit = game.state === "playing" && level.tutorial && game.exit && game.exit.unlocked && distance(game.player, game.exit) < 55;
+    const nearbyExit = game.state === "playing" && game.exit && game.exit.unlocked && distance(game.player, game.exit) < 55;
     const prompt = $("interaction-prompt");
     prompt.classList.toggle("visible", Boolean(nearbyItem || nearbyDoor || nearbyGenerator || nearbyExit));
     if (nearbyItem) $("interaction-label").textContent = `COLLECT ${nearbyItem.type === "kit" ? "REPAIR KIT" : nearbyItem.type === "energy" ? "ENERGY CELL" : nearbyItem.type === "keycard" ? "KEYCARD" : nearbyItem.type === "supplies" ? "EMERGENCY SUPPLIES" : "BATTERY PACK"}`;
@@ -861,6 +951,7 @@
     drawDecor();
     drawObstacles();
     drawFirstSparkStation();
+    drawDarkCorridorStation();
     drawDoors();
     drawExit();
     drawItems();
@@ -952,6 +1043,116 @@
       ctx.lineWidth = 2; ctx.globalAlpha = .68;
       ctx.beginPath(); ctx.arc(target.x, target.y, 34 * pulse, 0, Math.PI * 2); ctx.stroke();
       ctx.globalAlpha = 1;
+    }
+    ctx.restore();
+  }
+  function corridorLightIsOn(light) {
+    const cycle = (game.time + light.phase) % light.period;
+    return cycle >= light.outage && Math.sin(game.time * 17 + light.x * .03) > -.93;
+  }
+  function drawDarkCorridorStation() {
+    if (game.levelIndex !== 1) return;
+    ctx.save();
+
+    ctx.lineCap = "round";
+    ctx.setLineDash([8, 7]);
+    ctx.lineDashOffset = -game.time * 18;
+    ctx.strokeStyle = `rgba(91,190,228,${.22 + game.stationPower * .55})`;
+    ctx.shadowColor = "#64c9ee";
+    ctx.shadowBlur = 7 + game.stationPower * 10;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(110, 120); ctx.lineTo(800, 120); ctx.lineTo(800, 410);
+    ctx.lineTo(1260, 410); ctx.lineTo(1260, 700); ctx.lineTo(810, 700); ctx.lineTo(810, 910);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.shadowBlur = 0;
+
+    for (const wall of game.walls) {
+      ctx.fillStyle = "rgba(0,0,0,.4)"; ctx.fillRect(wall.x + 5, wall.y + 6, wall.w, wall.h);
+      ctx.fillStyle = "#202c38"; ctx.fillRect(wall.x, wall.y, wall.w, wall.h);
+      ctx.strokeStyle = "rgba(123,158,181,.28)"; ctx.lineWidth = 1.5;
+      ctx.strokeRect(wall.x + .5, wall.y + .5, wall.w - 1, wall.h - 1);
+      if (wall.w > 300 && wall.h < 35) {
+        ctx.fillStyle = "rgba(255,184,76,.32)";
+        for (let x = wall.x + 12; x < wall.x + wall.w - 10; x += 44) {
+          ctx.fillRect(x, wall.y + 5, 15, 2);
+        }
+      }
+    }
+
+    for (const item of game.furniture) {
+      const palette = item.type === "rack" ? ["#18232e", "#617b8c"] : item.type === "crate" ? ["#3b3028", "#a47d4a"] : ["#202a34", "#527f91"];
+      ctx.fillStyle = "rgba(0,0,0,.3)"; ctx.fillRect(item.x + 5, item.y + 7, item.w, item.h);
+      ctx.fillStyle = palette[0]; roundedRect(item.x, item.y, item.w, item.h, 3); ctx.fill();
+      ctx.strokeStyle = "rgba(142,178,195,.42)"; ctx.lineWidth = 1.5; ctx.stroke();
+      if (item.type === "rack") {
+        ctx.strokeStyle = palette[1]; ctx.lineWidth = 2;
+        for (let y = item.y + 12; y < item.y + item.h - 5; y += 16) {
+          ctx.beginPath(); ctx.moveTo(item.x + 7, y); ctx.lineTo(item.x + item.w - 7, y); ctx.stroke();
+        }
+        ctx.fillStyle = "#ffb860"; ctx.fillRect(item.x + item.w - 11, item.y + 8, 3, 3);
+      } else if (item.type === "crate") {
+        ctx.strokeStyle = palette[1]; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(item.x + 7, item.y + 7); ctx.lineTo(item.x + item.w - 7, item.y + item.h - 7);
+        ctx.moveTo(item.x + item.w - 7, item.y + 7); ctx.lineTo(item.x + 7, item.y + item.h - 7); ctx.stroke();
+      } else {
+        ctx.fillStyle = "#101820"; ctx.fillRect(item.x + 8, item.y + 7, item.w - 16, item.h - 14);
+        ctx.fillStyle = "#54c9e8"; ctx.shadowColor = "#54c9e8"; ctx.shadowBlur = 6;
+        ctx.fillRect(item.x + 14, item.y + 13, 5, 3);
+        ctx.fillStyle = "#ff675e"; ctx.fillRect(item.x + 24, item.y + 13, 4, 3);
+        ctx.shadowBlur = 0;
+      }
+    }
+
+    for (const light of game.corridorLights) {
+      const active = corridorLightIsOn(light);
+      const flicker = active ? .75 + Math.abs(Math.sin(game.time * 11 + light.phase)) * .25 : 0;
+      ctx.globalAlpha = active ? .72 : .25;
+      ctx.fillStyle = active ? "#b9edff" : "#596b77";
+      ctx.fillRect(light.x - 12, light.y - 4, 24, 8);
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = active ? `rgba(129,214,245,${.18 * flicker})` : "rgba(255,74,63,.12)";
+      ctx.beginPath(); ctx.arc(light.x, light.y + 8, 19, 0, Math.PI * 2); ctx.fill();
+    }
+
+    for (const zone of game.emergencyZones) {
+      const radius = zone.radius;
+      const pulse = 1 + Math.sin(game.time * 2.2 + zone.x) * .025;
+      ctx.fillStyle = "rgba(255,190,86,.07)";
+      ctx.beginPath(); ctx.arc(zone.x, zone.y, radius * pulse, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = "rgba(255,211,126,.45)"; ctx.lineWidth = 2;
+      ctx.setLineDash([5, 7]); ctx.beginPath(); ctx.arc(zone.x, zone.y, radius * .62, 0, Math.PI * 2); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = "rgba(255,221,150,.7)";
+      ctx.beginPath(); ctx.arc(zone.x, zone.y, 4, 0, Math.PI * 2); ctx.fill();
+    }
+
+    drawStationLabel(115, 77, "START · NORTH ACCESS", "#a4dbef");
+    drawStationLabel(800, 350, game.generators[0] && game.generators[0].repaired ? "BACKUP BAY A · ONLINE" : "BACKUP BAY A", "#9bdcf1");
+    drawStationLabel(1260, 640, game.generators[1] && game.generators[1].repaired ? "BACKUP BAY B · ONLINE" : "BACKUP BAY B", "#9bdcf1");
+    drawStationLabel(810, 870, game.exit && game.exit.unlocked ? "EMERGENCY EXIT · OPEN" : "EMERGENCY EXIT · LOCKED", game.exit && game.exit.unlocked ? "#6fe0bd" : "#ffd077");
+    drawStationLabel(800, 474, "EMERGENCY LIGHT ZONE", "#ffd077");
+    drawStationLabel(1260, 770, "EMERGENCY LIGHT ZONE", "#ffd077");
+
+    const hazard = game.hazard;
+    if (hazard) {
+      ctx.save();
+      ctx.beginPath(); ctx.rect(hazard.x, hazard.y, hazard.w, hazard.h); ctx.clip();
+      ctx.fillStyle = hazard.active ? "rgba(255,67,70,.2)" : "rgba(255,181,70,.1)";
+      ctx.fillRect(hazard.x, hazard.y, hazard.w, hazard.h);
+      ctx.strokeStyle = hazard.active ? "#ff575d" : "#e4ae59";
+      ctx.lineWidth = hazard.active ? 3 : 1.5;
+      ctx.setLineDash(hazard.active ? [5, 4] : [8, 7]);
+      ctx.strokeRect(hazard.x + 2, hazard.y + 2, hazard.w - 4, hazard.h - 4);
+      ctx.setLineDash([]);
+      ctx.strokeStyle = hazard.active ? "rgba(255,92,90,.52)" : "rgba(230,177,89,.3)";
+      ctx.lineWidth = 8;
+      for (let x = hazard.x - hazard.h; x < hazard.x + hazard.w; x += 28) {
+        ctx.beginPath(); ctx.moveTo(x, hazard.y + hazard.h); ctx.lineTo(x + hazard.h, hazard.y); ctx.stroke();
+      }
+      ctx.restore();
+      drawStationLabel(hazard.x + hazard.w / 2, hazard.y + hazard.h / 2, hazard.active ? "LIVE CONDUIT · SLOW ZONE" : "CONDUIT SURGE · WATCH LIGHT", hazard.active ? "#ff8c7c" : "#ffd077");
     }
     ctx.restore();
   }
@@ -1193,6 +1394,17 @@
       const x = item.x - c.x, y = item.y - c.y;
       if (x > -38 && y > -38 && x < w + 38 && y < h + 38) eraseDarkness(x, y, item.type === "battery" ? 33 : 29, .78);
     }
+    for (const zone of game.emergencyZones) {
+      const x = zone.x - c.x, y = zone.y - c.y;
+      if (x > -zone.radius && y > -zone.radius && x < w + zone.radius && y < h + zone.radius) {
+        eraseDarkness(x, y, zone.radius, .97);
+      }
+    }
+    for (const corridorLight of game.corridorLights) {
+      if (!corridorLightIsOn(corridorLight)) continue;
+      const x = corridorLight.x - c.x, y = corridorLight.y - c.y;
+      if (x > -100 && y > -100 && x < w + 100 && y < h + 100) eraseDarkness(x, y, 100, .76);
+    }
     lightCtx.globalCompositeOperation = "source-over";
     ctx.drawImage(lightCanvas, 0, 0);
   }
@@ -1235,6 +1447,35 @@
         glow.addColorStop(1, "rgba(255,183,91,0)");
         ctx.fillStyle = glow; ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
       }
+    }
+    for (const zone of game.emergencyZones) {
+      const x = zone.x - c.x, y = zone.y - c.y, radius = zone.radius;
+      if (x < -radius || y < -radius || x > canvas.width + radius || y > canvas.height + radius) continue;
+      const glow = ctx.createRadialGradient(x, y, 2, x, y, radius);
+      glow.addColorStop(0, "rgba(255,215,132,.3)");
+      glow.addColorStop(.38, "rgba(255,184,90,.16)");
+      glow.addColorStop(1, "rgba(255,174,79,0)");
+      ctx.fillStyle = glow; ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+    }
+    for (const corridorLight of game.corridorLights) {
+      if (!corridorLightIsOn(corridorLight)) continue;
+      const x = corridorLight.x - c.x, y = corridorLight.y - c.y, radius = 108;
+      if (x < -radius || y < -radius || x > canvas.width + radius || y > canvas.height + radius) continue;
+      const flicker = .75 + Math.abs(Math.sin(game.time * 11 + corridorLight.phase)) * .25;
+      const glow = ctx.createRadialGradient(x, y, 0, x, y, radius);
+      glow.addColorStop(0, `rgba(129,214,245,${.22 * flicker})`);
+      glow.addColorStop(.35, `rgba(96,182,225,${.09 * flicker})`);
+      glow.addColorStop(1, "rgba(96,182,225,0)");
+      ctx.fillStyle = glow; ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+    }
+    if (game.hazard && game.hazard.active) {
+      const x = game.hazard.x + game.hazard.w / 2 - c.x;
+      const y = game.hazard.y + game.hazard.h / 2 - c.y;
+      const radius = 150;
+      const glow = ctx.createRadialGradient(x, y, 0, x, y, radius);
+      glow.addColorStop(0, "rgba(255,77,83,.19)");
+      glow.addColorStop(1, "rgba(255,77,83,0)");
+      ctx.fillStyle = glow; ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
     }
     for (const item of game.items) drawItemBeacon(item, item.x - c.x, item.y - c.y);
   }

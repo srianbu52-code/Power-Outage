@@ -20,7 +20,7 @@
     { name: "The Dark Corridor", zone: "NORTH PASSAGE", objective: "Restore 2 corridor generators", generators: 2, darknessRate: 0.16, enemies: 1, palette: ["#182535", "#263447", "#78c5ff"], description: "Long sightlines and your first shadow in the halls." },
     { name: "Electric Trouble", zone: "ELECTRICAL MAINTENANCE FACILITY", objective: "Find the first damaged cable", generators: 1, darknessRate: 0.18, enemies: 0, palette: ["#111e29", "#263642", "#42d9ff"], description: "A distribution fault has cut power to the main control room." },
     { name: "Shadows Awake", zone: "SECURITY RESEARCH WING", objective: "Explore the security wing and restore 3 generators", generators: 3, darknessRate: 0.22, enemies: 3, palette: ["#10182b", "#202944", "#75aaff"], description: "The security systems have detected movement in the dark." },
-    { name: "The Flooded Station", zone: "PUMP CHAMBER", objective: "Restore 3 pump generators", generators: 3, darknessRate: 0.3, enemies: 3, palette: ["#102b39", "#1c4351", "#52d8dc"], description: "Water slows your escape. Watch your route and your battery." },
+    { name: "The Flooded Station", zone: "FLOODED POWER STATION", objective: "Find the first water pump", generators: 3, darknessRate: 0.25, enemies: 2, palette: ["#0b2637", "#174456", "#45d9dc"], description: "Drain two flooded basins, isolate submerged panels, and restore the emergency grid." },
     { name: "Emergency Mode", zone: "REACTOR ACCESS", objective: "Restore 3 emergency generators", generators: 3, darknessRate: 0.34, enemies: 4, palette: ["#322334", "#49303b", "#ff8c70"], description: "Emergency lights are failing. Restore power before the station goes black." },
     { name: "Lost Underground", zone: "LOWER VAULT", objective: "Restore 4 vault generators", generators: 4, darknessRate: 0.36, enemies: 4, palette: ["#1d2140", "#30294f", "#a484ff"], description: "A maze of equipment bays with very little light." },
     { name: "Lightning Storm", zone: "EXTERNAL GRID", objective: "Restore 4 grid generators", generators: 4, darknessRate: 0.39, enemies: 5, palette: ["#192d45", "#2b3a5b", "#75e3ff"], description: "The storm keeps knocking out your bearings and drawing attention." },
@@ -49,7 +49,7 @@
   const settings = readSettings();
   const game = {
     state: "menu", levelIndex: 0, player: null, generators: [], items: [], doors: [], enemies: [], particles: [],
-    world: WORLD, obstacles: [], walls: [], furniture: [], stationLights: [], corridorLights: [], emergencyZones: [], hazard: null, electricalStations: [], electricalSwitches: [], electricalHazards: [], electricalStep: 0, spareFuse: false, distributionOnline: false, securityLights: [], hidingSpots: [], distantShadows: [],             escapeActive: false, escapeDeadline: 0, escapePressure: false, disturbance: null, damageRecovery: 0, enemyWarningCooldown: 0, enemyWarning: Infinity, lastFootstep: 0, navigation: null, decor: [], exit: null,
+    world: WORLD, obstacles: [], walls: [], furniture: [], stationLights: [], corridorLights: [], emergencyZones: [], hazard: null, electricalStations: [], electricalSwitches: [], electricalHazards: [], electricalStep: 0, spareFuse: false, distributionOnline: false, securityLights: [], hidingSpots: [], distantShadows: [], escapeActive: false, escapeDeadline: 0, escapePressure: false, disturbance: null, damageRecovery: 0, enemyWarningCooldown: 0, enemyWarning: Infinity, lastFootstep: 0, navigation: null, waterZones: [], waterPumps: [], waterCurrents: [], waterHazards: [], waterGates: [], waterStep: 0, decor: [], exit: null,
     keys: Object.create(null), camera: { x: 0, y: 0 }, time: 0,
     flashlight: null, repair: null, darkness: 12, battery: 100, lowBatteryWarned: false, stationPower: 0, stationPowerTarget: 0,
     health: 100, lowHealthWarned: false, kits: 0, inventory: { batteries: 0, energyCells: 0, keycards: 0, supplies: 0 }, score: 0, restored: 0, bonusSummary: null, lastDamage: 0,
@@ -156,10 +156,20 @@
     game.damageRecovery = 0; game.disturbance = null; game.enemyWarningCooldown = 0; game.enemyWarning = Infinity; game.lastFootstep = 0;
     game.escapeActive = false; game.escapeDeadline = 0; game.escapePressure = false;
     game.navigation = null;
+    game.waterZones = [];
+    game.waterPumps = [];
+    game.waterCurrents = [];
+    game.waterHazards = [];
+    game.waterGates = [];
+    game.waterStep = 0;
     game.world = index === 0 ? { width: 960, height: 680 } : WORLD;
-    game.walls = index === 0 ? makeFirstSparkWalls() : index === 1 ? makeDarkCorridorWalls() : index === 2 ? makeElectricTroubleWalls() : index === 3 ? makeShadowsAwakeWalls() : [];
+    game.walls = index === 0 ? makeFirstSparkWalls() : index === 1 ? makeDarkCorridorWalls() : index === 2 ? makeElectricTroubleWalls() : index === 3 ? makeShadowsAwakeWalls() : index === 4 ? makeFloodedStationWalls() : [];
     game.furniture = index === 0 ? makeFirstSparkFurniture() : index === 1 ? makeDarkCorridorFurniture() : [];
-    game.stationLights = index === 0 ? [{ x: 72, y: 48 }, { x: 500, y: 320 }, { x: 850, y: 50 }, { x: 875, y: 450 }] : [];
+    game.stationLights = index === 0
+      ? [{ x: 72, y: 48 }, { x: 500, y: 320 }, { x: 850, y: 50 }, { x: 875, y: 450 }]
+      : index === 4
+        ? [{ x: 160, y: 150 }, { x: 1450, y: 165 }, { x: 800, y: 425, stage: 0 }, { x: 800, y: 755, stage: 1 }]
+        : [];
     game.corridorLights = index === 1 ? [
       { x: 180, y: 115, phase: 1.4, period: 7.2, outage: 1.8 },
       { x: 590, y: 410, phase: 3.7, period: 6.4, outage: 1.6 },
@@ -177,6 +187,8 @@
       ? [{ x: 800, y: 410, radius: 150 }, { x: 1260, y: 700, radius: 145 }]
       : index === 3
         ? [{ x: 150, y: 150, radius: 100 }, { x: 820, y: 560, radius: 105 }, { x: 1450, y: 810, radius: 105 }]
+        : index === 4
+          ? [{ x: 120, y: 145, radius: 98 }, { x: 1450, y: 155, radius: 95 }]
         : [];
     game.securityLights = index === 3 ? [
       { x: 355, y: 112, label: "INTAKE EMERGENCY LIGHT", radius: 235, activeUntil: 0, cooldownUntil: 0 },
@@ -207,6 +219,27 @@
       { x: 775, y: 518, w: 145, h: 48, phase: 0, warning: false, active: false, warningCycle: -1, nextDamage: 0 },
       { x: 1075, y: 665, w: 150, h: 48, phase: 4, warning: false, active: false, warningCycle: -1, nextDamage: 0 }
     ] : [];
+    if (index === 4) {
+      game.waterZones = [
+        { x: 36, y: 350, w: 1528, h: 320, level: 1, target: 1, label: "CENTRAL TURBINE BASIN", stage: 0 },
+        { x: 36, y: 700, w: 1528, h: 274, level: 1, target: 1, label: "LOWER GENERATOR VAULT", stage: 1 },
+        { x: 440, y: 48, w: 365, h: 266, level: .32, target: .32, label: "SHALLOW INTAKE POOL", stage: -1 }
+      ];
+      game.waterPumps = [
+        { x: 295, y: 200, label: "INTAKE PUMP 01", stage: 0, active: false, pulse: 0 },
+        { x: 800, y: 605, label: "TURBINE PUMP 02", stage: 1, active: false, pulse: 1.7 }
+      ];
+      game.waterCurrents = [
+        { x: 900, y: 390, w: 130, h: 235, vx: 24, vy: 5, phase: .4, label: "CURRENT · HOLD YOUR LINE" }
+      ];
+      game.waterHazards = [
+        { x: 1120, y: 730, w: 240, h: 180, label: "LIVE CABLES · DRAIN BEFORE ENTERING", stage: 1 }
+      ];
+      game.waterGates = [
+        { x: 730, y: 320, w: 140, h: 22, stage: 0 },
+        { x: 730, y: 670, w: 140, h: 22, stage: 1 }
+      ];
+    }
     game.electricalStep = 0;
     game.spareFuse = false;
     game.distributionOnline = false;
@@ -217,15 +250,15 @@
     game.tutorialStep = level.tutorial ? 0 : 4;
     game.tutorialFlashlightToggledOff = false;
     game.tutorialMoved = 0; game.levelStartScore = 0;
-    game.player = { x: 105, y: 120, vx: 0, vy: 0, facing: 0, lightOn: true, walk: 0, hidden: false };
+    game.player = { x: index === 4 ? 110 : 105, y: index === 4 ? 145 : 120, vx: 0, vy: 0, facing: 0, lightOn: true, walk: 0, hidden: false };
     game.flashlight = { x: game.player.x, y: game.player.y, facing: game.player.facing };
     game.generators = [];
     game.items = [];
     game.enemies = [];
     game.particles = [];
-    game.obstacles = index === 2 ? makeElectricTroubleObstacles() : index === 3 ? makeShadowsAwakeObstacles() : index <= 1 ? [] : makeObstacles(index);
+    game.obstacles = index === 2 ? makeElectricTroubleObstacles() : index === 3 ? makeShadowsAwakeObstacles() : index === 4 ? makeFloodedStationObstacles() : index <= 1 ? [] : makeObstacles(index);
     game.decor = makeDecor(index);
-    game.doors = index >= 3 ? [{ x: 1300, y: 610, w: 30, h: 100, locked: true }] : [];
+    game.doors = index === 3 || index >= 5 ? [{ x: 1300, y: 610, w: 30, h: 100, locked: true }] : [];
     game.exit = index === 0
       ? { door: { x: 690, y: 110, w: 20, h: 70 }, x: 850, y: 130, unlocked: false }
       : index === 1
@@ -234,8 +267,10 @@
           ? { door: { x: 1472, y: 855, w: 78, h: 20 }, x: 1510, y: 922, unlocked: false }
             : index === 3
               ? { door: { x: 1458, y: 870, w: 112, h: 20 }, x: 1510, y: 924, unlocked: false }
+            : index === 4
+              ? { door: { x: 1450, y: 858, w: 126, h: 20 }, x: 1510, y: 920, unlocked: false }
           : null;
-    if (index >= 4) {
+    if (index >= 5) {
       game.obstacles.push(
         { x: 1300, y: 420, w: 300, h: 28 }, { x: 1300, y: 900, w: 300, h: 28 },
         { x: 1570, y: 420, w: 30, h: 508 }, { x: 1300, y: 420, w: 30, h: 185 },
@@ -246,6 +281,8 @@
       { x: 800, y: 410 }, { x: 1260, y: 700 }
     ] : index === 2 ? [{ x: 1205, y: 515 }] : index === 3 ? [
       { x: 365, y: 230 }, { x: 815, y: 560 }, { x: 1360, y: 520 }
+    ] : index === 4 ? [
+      { x: 800, y: 490 }, { x: 500, y: 820 }, { x: 1120, y: 820 }
     ] : [
       { x: 420, y: 300 }, { x: 1140, y: 255 }, { x: 465, y: 760 },
       { x: 1215, y: 740 }, { x: 820, y: 500 }
@@ -258,6 +295,8 @@
       ? [{ x: 300, y: 120 }, { x: 920, y: 365 }, { x: 1260, y: 630 }]
       : index === 3
         ? [{ x: 250, y: 260 }, { x: 720, y: 460 }, { x: 1280, y: 470 }, { x: 1380, y: 780 }]
+      : index === 4
+        ? [{ x: 520, y: 200 }, { x: 650, y: 560 }, { x: 350, y: 815 }, { x: 1320, y: 805 }]
       : [{ x: 200, y: 155 }, { x: 690, y: 180 }, { x: 1340, y: 340 }, { x: 265, y: 630 }, { x: 940, y: 820 }, { x: 1390, y: 860 }];
     const batterySpots = index === 0
       ? [{ x: 155, y: 165 }, { x: 620, y: 550 }, { x: 810, y: 220 }]
@@ -265,6 +304,8 @@
         ? [{ x: 430, y: 145 }, { x: 1080, y: 365 }, { x: 1450, y: 700 }, { x: 520, y: 900 }]
         : index === 3
           ? [{ x: 430, y: 275 }, { x: 900, y: 610 }, { x: 1480, y: 520 }, { x: 760, y: 850 }]
+          : index === 4
+            ? [{ x: 390, y: 200 }, { x: 460, y: 560 }, { x: 1240, y: 805 }, { x: 1450, y: 790 }]
         : index === 2
           ? [{ x: 330, y: 580 }, { x: 1110, y: 590 }, { x: 1450, y: 575 }]
         : [{ x: 285, y: 360 }, { x: 875, y: 290 }, { x: 1080, y: 595 }, { x: 585, y: 850 }, { x: 1450, y: 575 }, { x: 520, y: 910 }, { x: 1510, y: 250 }];
@@ -281,12 +322,12 @@
       addItem("fuse", { x: 535, y: 225 }, 0);
       addItem("energy", { x: 185, y: 240 }, 0);
       addItem("energy", { x: 1450, y: 300 }, 1);
-    } else if (index >= 3) {
+    } else if (index >= 3 && index !== 4) {
       addItem("keycard", { x: 1090, y: 680 }, 0);
       addItem("energy", { x: 1430, y: 570 }, 0);
     }
     if (index >= 3 && index % 2 === 1) addItem("energy", energySpots[(index + 2) % energySpots.length], 1, true);
-    if (index >= 4) addItem("supplies", { x: 450 + (index * 97) % 700, y: 150 + (index * 113) % 700 }, 0);
+    if (index >= 4) addItem("supplies", index === 4 ? { x: 720, y: 190 } : { x: 450 + (index * 97) % 700, y: 150 + (index * 113) % 700 }, 0);
     if (index === 3) addItem("supplies", { x: 1450, y: 570 }, 0);
     if (index >= 3) {
       addItem("energy", { x: 1390, y: 820 }, 1);
@@ -300,6 +341,16 @@
       ];
       routes.forEach((route, i) => game.enemies.push({
         ...route.spawn, patrol: route.patrol, patrolIndex: 0, speed: 52 + i * 2,
+        vx: 0, vy: 0, phase: Math.random() * Math.PI * 2, attack: 0,
+        state: "patrol", searchUntil: 0, retreatUntil: 0, stuck: 0
+      }));
+    } else if (index === 4) {
+      const routes = [
+        { spawn: { x: 420, y: 255 }, patrol: [{ x: 340, y: 250 }, { x: 465, y: 260 }, { x: 470, y: 100 }] },
+        { spawn: { x: 1250, y: 220 }, patrol: [{ x: 1170, y: 180 }, { x: 1420, y: 220 }, { x: 1300, y: 285 }] }
+      ];
+      routes.forEach((route, i) => game.enemies.push({
+        ...route.spawn, patrol: route.patrol, patrolIndex: 0, speed: 48 + i * 4,
         vx: 0, vy: 0, phase: Math.random() * Math.PI * 2, attack: 0,
         state: "patrol", searchUntil: 0, retreatUntil: 0, stuck: 0
       }));
@@ -327,6 +378,9 @@
     } else if (index === 3) {
       updateObjective("Explore the security wing · watch the shadow warning");
       showToast("SECURITY BRIEFING · Red alerts mean the shadow is hunting. Find emergency lights or hide in a locker with E.");
+    } else if (index === 4) {
+      updateObjective("Find the first water pump");
+      showToast("FLOOD CONTROL BRIEFING · E activates pumps. Drain each deep basin before crossing or repairing its waterlogged generators; the shallows slow you and currents can push you.");
     } else {
       updateObjective(index === 2 ? electricObjectives[0] : level.objective);
       showToast(`${level.zone} · ${level.description}`);
@@ -416,6 +470,28 @@
       { x: 665, y: 820, w: 92, h: 56 }, { x: 1195, y: 800, w: 94, h: 52 }
     ];
   }
+  function makeFloodedStationWalls() {
+    return [
+      { x: 0, y: 0, w: 1600, h: 24 }, { x: 0, y: 0, w: 24, h: 1000 },
+      { x: 1576, y: 0, w: 24, h: 1000 }, { x: 0, y: 976, w: 1600, h: 24 },
+      { x: 24, y: 330, w: 706, h: 24 }, { x: 870, y: 330, w: 706, h: 24 },
+      { x: 24, y: 680, w: 706, h: 24 }, { x: 870, y: 680, w: 706, h: 24 },
+      { x: 520, y: 24, w: 24, h: 105 }, { x: 520, y: 220, w: 24, h: 110 },
+      { x: 1080, y: 24, w: 24, h: 145 }, { x: 1080, y: 250, w: 24, h: 80 },
+      { x: 520, y: 354, w: 24, h: 84 }, { x: 520, y: 555, w: 24, h: 115 },
+      { x: 1080, y: 354, w: 24, h: 105 }, { x: 1080, y: 560, w: 24, h: 110 },
+      { x: 520, y: 704, w: 24, h: 112 }, { x: 520, y: 900, w: 24, h: 76 },
+      { x: 1080, y: 704, w: 24, h: 112 }, { x: 1080, y: 900, w: 24, h: 76 }
+    ];
+  }
+  function makeFloodedStationObstacles() {
+    return [
+      { x: 115, y: 250, w: 112, h: 38 }, { x: 455, y: 75, w: 40, h: 80 },
+      { x: 635, y: 410, w: 64, h: 92 }, { x: 900, y: 520, w: 78, h: 56 },
+      { x: 1320, y: 425, w: 102, h: 52 }, { x: 280, y: 750, w: 74, h: 92 },
+      { x: 850, y: 735, w: 66, h: 70 }, { x: 1370, y: 750, w: 65, h: 76 }
+    ];
+  }
   function makeDarkCorridorFurniture() {
     return [
       { x: 110, y: 340, w: 86, h: 32, type: "console" },
@@ -446,6 +522,62 @@
     if (text) { updateObjective(text); if (notify) showToast(text); }
   }
 
+  function activateFloodPump(pump) {
+    if (pump.active) {
+      showToast(`${pump.label} is already running · basin level ${Math.round(game.waterZones.find((zone) => zone.stage === pump.stage).level * 100)}%`);
+      return;
+    }
+    if (pump.stage === 1 && !game.generators[0].repaired) {
+      showToast("PUMP 02 INTERLOCKED · Repair Generator 01 to restart the turbine circuit");
+      return;
+    }
+    pump.active = true;
+    const zone = game.waterZones.find((item) => item.stage === pump.stage);
+    if (!zone) return;
+    zone.target = .32;
+    zone.drainAnnounced = false;
+    game.waterStep = pump.stage === 0 ? 1 : 4;
+    game.score += 100;
+    game.disturbance = { x: pump.x, y: pump.y, radius: 300, until: game.time + 2.5 };
+    burst(pump.x, pump.y, "#68e5e8", 22);
+    activateAudioHook(pump.stage === 0 ? 460 : 620, .24, "triangle");
+    updateObjective(pump.stage === 0
+      ? "Pump 01 running · first basin draining · find repair supplies"
+      : "Pump 02 running · lower basin draining · stay clear of live-cable warnings");
+    showToast(`${pump.label} ONLINE · water level falling · marked paths will open when safe`);
+    invalidateNavigation();
+    updateHud();
+  }
+  function interactWithFloodedStation() {
+    const pump = game.waterPumps
+      .filter((item) => distance(game.player, item) < GENERATOR_INTERACT_RADIUS)
+      .sort((a, b) => distance(game.player, a) - distance(game.player, b))[0];
+    if (!pump) return false;
+    activateFloodPump(pump);
+    return true;
+  }
+  function updateFloodedWater(dt) {
+    if (game.levelIndex !== 4) return;
+    for (const zone of game.waterZones) {
+      const previous = zone.level;
+      zone.level = approach(zone.level, zone.target, dt * .34);
+      if (zone.stage >= 0 && previous > .58 && zone.level <= .58 && !zone.drainAnnounced) {
+        zone.drainAnnounced = true;
+        game.waterStep = zone.stage === 0 ? 2 : 5;
+        invalidateNavigation();
+        if (zone.stage === 0) {
+          updateObjective("Basin 01 drained · collect repair supplies and repair Generator 01");
+          showToast("WATER LEVEL SAFE · Basin 01 and Generator 01 are accessible");
+          burst(800, 490, "#6fe5e7", 18);
+        } else {
+          updateObjective("Basin 02 safe · repair Generators 02 and 03");
+          showToast("LOWER BASIN DRAINED · Both remaining generators are accessible");
+          burst(800, 820, "#6fe5e7", 24);
+        }
+      }
+    }
+  }
+
   function movePlayer(dx, dy, dt) {
     const p = game.player;
     const length = Math.hypot(dx, dy);
@@ -458,8 +590,14 @@
     const inSurgeZone = hazard && hazard.active &&
       p.x >= hazard.x && p.x <= hazard.x + hazard.w &&
       p.y >= hazard.y && p.y <= hazard.y + hazard.h;
-    const speedScale = inSurgeZone ? .55 : 1;
-    const targetVx = dx * PLAYER_SPEED * speedScale, targetVy = dy * PLAYER_SPEED * speedScale;
+    const waterZone = game.levelIndex === 4 && game.waterZones.find((zone) =>
+      p.x >= zone.x && p.x <= zone.x + zone.w && p.y >= zone.y && p.y <= zone.y + zone.h);
+    const speedScale = (inSurgeZone ? .55 : 1) * (waterZone ? (waterZone.level > .65 ? .48 : .76) : 1);
+    const current = game.levelIndex === 4 && game.waterCurrents.find((stream) =>
+      p.x >= stream.x && p.x <= stream.x + stream.w && p.y >= stream.y && p.y <= stream.y + stream.h);
+    const currentStrength = current ? .55 + Math.sin(game.time * 2.2 + current.phase) * .16 : 0;
+    const targetVx = dx * PLAYER_SPEED * speedScale + (current ? current.vx * currentStrength : 0);
+    const targetVy = dy * PLAYER_SPEED * speedScale + (current ? current.vy * currentStrength : 0);
     const acceleration = length > 0 ? PLAYER_ACCELERATION : PLAYER_DECELERATION;
     p.vx = approach(p.vx, targetVx, acceleration * dt);
     p.vy = approach(p.vy, targetVy, acceleration * dt);
@@ -498,7 +636,13 @@
       const closestY = clamp(y, rect.y, rect.y + rect.h);
       return Math.hypot(x - closestX, y - closestY) < radius + 2;
     };
-    return game.obstacles.some(hitsRect) ||
+    const inDeepWater = game.levelIndex === 4 && game.waterZones.some((zone) =>
+      zone.stage >= 0 && zone.level > .58 && hitsRect(zone));
+    const hitsFloodGate = game.levelIndex === 4 && game.waterGates.some((gate) => {
+      const zone = game.waterZones.find((item) => item.stage === gate.stage);
+      return zone && zone.level > .58 && hitsRect(gate);
+    });
+    return inDeepWater || hitsFloodGate || game.obstacles.some(hitsRect) ||
       game.walls.some(hitsRect) ||
       game.furniture.some(hitsRect) ||
       (game.exit && !game.exit.unlocked && hitsRect(game.exit.door)) ||
@@ -544,6 +688,7 @@
     if (game.state !== "playing") return;
     const level = LEVELS[game.levelIndex];
     game.time += dt;
+    updateFloodedWater(dt);
     if (game.hazard) {
       const phase = game.time % 16;
       const cycle = Math.floor(game.time / 16);
@@ -629,6 +774,9 @@
         updateObjective(game.escapeActive
           ? "Emergency grid restored · reach the highlighted exit"
           : `${game.restored}/${game.generators.length} generators restored · ${game.generators.length - game.restored} remaining`);
+      } else if (game.levelIndex === 4) {
+        game.waterStep = 7;
+        updateObjective("Flooded station restored · mission complete");
       } else {
         updateObjective(`${game.generators.length}/${game.generators.length} generators restored · exit reached`);
       }
@@ -921,8 +1069,22 @@
     if (game.levelIndex === 3) {
       if (interactWithSecurityWing()) return;
     }
+    if (game.levelIndex === 4 && interactWithFloodedStation()) return;
     const generator = game.generators.find((g) => !g.repaired && distance(game.player, g) < GENERATOR_INTERACT_RADIUS);
     if (!generator) { showToast("No nearby item or generator to interact with."); return; }
+    if (game.levelIndex === 4) {
+      const basin = game.waterZones.find((zone) => zone.stage === (generator.id === 0 ? 0 : 1));
+      if (!basin || basin.level > .58) {
+        showToast(generator.id === 0
+          ? "GENERATOR 01 SUBMERGED · Start Pump 01 and wait for Basin 01 to drain"
+          : "GENERATOR PANEL LIVE · Repair Generator 01, then drain Basin 02 before entering");
+        return;
+      }
+      if (generator.id > 0 && !game.generators[0].repaired) {
+        showToast("GENERATOR ACCESS INTERLOCKED · Repair Generator 01 first");
+        return;
+      }
+    }
     if (level.tutorial && game.tutorialStep !== 4 && game.tutorialStep !== 5) {
       showToast(game.tutorialStep < 4 ? "Follow the tutorial steps before interacting." : "Generator already restored · reach the emergency exit.");
       return;
@@ -1146,6 +1308,7 @@
   function makeRepairSequence(generator) {
     if (game.levelIndex === 0) return [0, 1];
     if (game.levelIndex === 1) return generator.id === 0 ? [0, 1] : [2, 0, 3];
+    if (game.levelIndex === 4) return [[0, 2, 1], [3, 0, 2, 1], [1, 3, 0, 2]][generator.id];
     const length = Math.min(5, 2 + Math.floor((game.levelIndex + 1) / 2) + (generator.id % 2));
     const sequence = [];
     let seed = (game.levelIndex + 11) * 97 + (generator.id + 3) * 53;
@@ -1187,6 +1350,8 @@
       : game.levelIndex === 0 ? "GUIDED <span>REPAIR</span>" : "CIRCUIT <span>REPAIR</span>";
     $("repair-copy").textContent = repair.kind === "panel"
       ? `Follow the cable colors in order, then connect ${length} terminals. The pulse repeats if you make a mistake.`
+      : game.levelIndex === 4
+        ? `The basin is drained and this waterlogged panel is isolated. Match ${length} terminals to restore the generator safely.`
       : game.levelIndex === 0
       ? "STEP 6/7 · Watch the two terminals light up, then repeat them with keys 1 and 2 or click."
       : `Watch the pulse, then connect ${length} terminals in the same order. Wrong connections replay the sequence.`;
@@ -1378,6 +1543,31 @@
       updateHud();
       return;
     }
+    if (game.levelIndex === 4) {
+      game.stationPowerTarget = game.restored / game.generators.length;
+      if (generator.id === 0) game.waterStep = 3;
+      if (game.restored >= game.generators.length) {
+        game.stationPowerTarget = 1;
+        game.waterStep = 6;
+        game.exit.unlocked = true;
+        game.score += 400;
+        burst(game.exit.x, game.exit.y, "#72e8e8", 54);
+        burst(generator.x, generator.y, "#c8ffff", 32);
+        activateAudioHook(880, .34, "triangle");
+        updateObjective("MAIN POWER RESTORED · reach the emergency exit");
+        showToast("ALL THREE GENERATORS ONLINE · flooded station lights restored · exit unlocked!");
+      } else if (generator.id === 0) {
+        updateObjective("Generator 01 restored · activate Pump 02 in the turbine chamber");
+        showToast("GENERATOR 01 ONLINE · Pump 02 interlock released");
+      } else {
+        updateObjective(game.restored === 2
+          ? "Generator 02 restored · repair the final generator"
+          : `Generators ${game.restored}/3 online · one submerged generator remains`);
+        showToast(`GENERATOR ${generator.id + 1} ONLINE · ${game.restored}/3 restored`);
+      }
+      updateHud();
+      return;
+    }
     if (game.restored >= game.generators.length) finishLevel(true);
     else {
       const level = LEVELS[game.levelIndex];
@@ -1403,6 +1593,8 @@
         ? electricObjectives[6]
         : game.levelIndex === 3
           ? "Emergency grid restored · mission complete"
+          : game.levelIndex === 4
+            ? "Flooded station restored · mission complete"
           : `${game.generators.length}/${game.generators.length} generators restored · mission complete`);
       if (game.exit) burst(game.exit.x, game.exit.y, "#ffe17b", 48);
     } else {
@@ -1422,6 +1614,8 @@
           ? `You repaired both cable panels, restored the main generator, and powered the control room in ${formatTime(game.time)}.`
           : game.levelIndex === 3
             ? `You restored all three security-wing generators, activated emergency lighting, and escaped in ${formatTime(game.time)}.`
+          : game.levelIndex === 4
+            ? `You drained both flooded basins, restored three waterlogged generators, and escaped in ${formatTime(game.time)}.`
         : `${LEVELS[game.levelIndex].name} restored · ${game.generators.length}/${game.generators.length} objectives complete in ${formatTime(game.time)}.`
       : "The shadows caught up. Regroup, collect supplies, and try the sector again.";
     $("result-score").textContent = formattedScore(game.score);
@@ -1469,7 +1663,7 @@
       ? clamp(Math.round(game.darkness * .52 + game.levelIndex * 4 + Math.max(0, 260 - enemyDistance) * .12), 0, 100)
       : Math.floor(game.darkness * .15);
     $("threat-value").textContent = threat < 28 ? "LOW" : threat < 62 ? "ELEVATED" : "HIGH";
-    $("enemy-warning").classList.toggle("visible", game.levelIndex === 3 && game.state === "playing" && enemyDistance < 270);
+    $("enemy-warning").classList.toggle("visible", (game.levelIndex === 3 || game.levelIndex === 4) && game.state === "playing" && enemyDistance < 270);
     $("enemy-warning").classList.toggle("critical", enemyDistance < 120 && !game.player.hidden);
     $("enemy-warning").classList.toggle("hidden-safe", Boolean(game.player.hidden));
     $("enemy-warning").textContent = game.player.hidden
@@ -1510,14 +1704,18 @@
       ? Math.round(clamp(game.tutorialStep, 0, 7) / 7 * 100)
       : game.levelIndex === 2
         ? Math.round(clamp(game.electricalStep, 0, 6) / 6 * 100)
+      : game.levelIndex === 4
+        ? Math.round(clamp(game.waterStep, 0, 7) / 7 * 100)
       : game.generators.length ? Math.round(game.restored / game.generators.length * 100) : 0;
     $("mission-progress-fill").style.width = `${objectiveProgress}%`;
     $("mission-progress").setAttribute("aria-valuenow", String(objectiveProgress));
-    $("mission-progress").setAttribute("aria-label", level.tutorial ? "Tutorial steps completed" : game.levelIndex === 2 ? "Electrical network objectives completed" : "Generator objectives completed");
+    $("mission-progress").setAttribute("aria-label", level.tutorial ? "Tutorial steps completed" : game.levelIndex === 2 ? "Electrical network objectives completed" : game.levelIndex === 4 ? "Flooded station objectives completed" : "Generator objectives completed");
     $("mission-status").textContent = level.tutorial
       ? `${clamp(game.tutorialStep, 0, 7)}/7 STEPS · ${7 - clamp(game.tutorialStep, 0, 7)} LEFT`
       : game.levelIndex === 2
         ? `${clamp(game.electricalStep, 0, 6)}/6 TASKS · ${6 - clamp(game.electricalStep, 0, 6)} LEFT`
+      : game.levelIndex === 4
+        ? `${clamp(game.waterStep, 0, 7)}/7 TASKS · ${7 - clamp(game.waterStep, 0, 7)} LEFT`
       : `${game.restored}/${game.generators.length} COMPLETE · ${game.generators.length - game.restored} LEFT`;
     const nearbyItem = game.state === "playing" && game.items.find((item) => distance(game.player, item) < 48 &&
       !(level.tutorial && item.type === "battery" && game.tutorialStep < 2));
@@ -1527,19 +1725,24 @@
       !item.repaired && distance(game.player, item) < GENERATOR_INTERACT_RADIUS);
     const nearbyElectricalSwitch = game.state === "playing" && game.electricalSwitches.find((item) =>
       distance(game.player, item) < GENERATOR_INTERACT_RADIUS);
+    const nearbyFloodPump = game.state === "playing" && game.levelIndex === 4 &&
+      game.waterPumps.find((pump) => distance(game.player, pump) < GENERATOR_INTERACT_RADIUS);
     const nearbyExit = game.state === "playing" && game.exit && game.exit.unlocked && distance(game.player, game.exit) < 55;
     const nearbySecurityLight = game.state === "playing" && game.levelIndex === 3 &&
       game.securityLights.find((light) => distance(game.player, light) < 70);
     const nearbyHidingSpot = game.state === "playing" && game.levelIndex === 3 && !game.player.hidden &&
       game.hidingSpots.find((spot) => distance(game.player, spot) < 52);
     const prompt = $("interaction-prompt");
-    prompt.classList.toggle("visible", Boolean(game.player.hidden || nearbyItem || nearbyDoor || nearbyGenerator || nearbyElectricalStation || nearbyElectricalSwitch || nearbyExit || nearbySecurityLight || nearbyHidingSpot));
+    prompt.classList.toggle("visible", Boolean(game.player.hidden || nearbyItem || nearbyDoor || nearbyGenerator || nearbyElectricalStation || nearbyElectricalSwitch || nearbyFloodPump || nearbyExit || nearbySecurityLight || nearbyHidingSpot));
     if (nearbyItem) $("interaction-label").textContent = `COLLECT ${nearbyItem.type === "kit" ? "REPAIR KIT" : nearbyItem.type === "energy" ? "ENERGY CELL" : nearbyItem.type === "keycard" ? "KEYCARD" : nearbyItem.type === "fuse" ? "SPARE FUSE" : nearbyItem.type === "supplies" ? "EMERGENCY SUPPLIES" : "BATTERY PACK"}`;
     else if (nearbyDoor) $("interaction-label").textContent = "USE KEYCARD · VAULT DOOR";
     else if (nearbyElectricalSwitch) $("interaction-label").textContent = nearbyElectricalSwitch.final
       ? `${nearbyElectricalSwitch.on ? "DEACTIVATE" : "ACTIVATE"} MAIN CONTROL SWITCH`
       : `TOGGLE ${nearbyElectricalSwitch.label}`;
     else if (nearbyElectricalStation) $("interaction-label").textContent = `REPAIR ${game.electricalStations.find((item) => !item.repaired && distance(game.player, item) < GENERATOR_INTERACT_RADIUS).label}`;
+    else if (nearbyFloodPump) $("interaction-label").textContent = nearbyFloodPump.active
+      ? `${nearbyFloodPump.label} · RUNNING`
+      : `ACTIVATE ${nearbyFloodPump.label}`;
     else if (nearbyGenerator) $("interaction-label").textContent = "REPAIR GENERATOR";
     else if (nearbyExit) $("interaction-label").textContent = "EMERGENCY EXIT · STEP INSIDE";
     else if (nearbySecurityLight) $("interaction-label").textContent = nearbySecurityLight.activeUntil > game.time ? `DEACTIVATE ${nearbySecurityLight.label}` : `ACTIVATE ${nearbySecurityLight.label}`;
@@ -1590,12 +1793,14 @@
     const shakeY = game.shake ? (Math.random() - .5) * game.shake : 0;
     ctx.save(); ctx.translate(-cam.x + shakeX, -cam.y + shakeY);
     drawFloor();
+    drawFloodedWater();
     drawDecor();
     drawObstacles();
     drawFirstSparkStation();
     drawDarkCorridorStation();
     drawElectricTroubleStation();
     drawShadowsAwakeStation();
+    drawFloodedStation();
     drawDoors();
     drawExit();
     drawItems();
@@ -1625,6 +1830,157 @@
     for (let x = 0; x < game.world.width; x += 320) {
       ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, 30); ctx.stroke();
     }
+  }
+  function drawFloodedWater() {
+    if (game.levelIndex !== 4) return;
+    for (let index = 0; index < game.waterZones.length; index++) {
+      const zone = game.waterZones[index];
+      const depth = zone.level;
+      if (depth <= .02) continue;
+      const alpha = zone.stage < 0 ? .2 : .13 + depth * .21;
+      const gradient = ctx.createLinearGradient(zone.x, zone.y, zone.x + zone.w, zone.y + zone.h);
+      gradient.addColorStop(0, `rgba(27,139,164,${alpha})`);
+      gradient.addColorStop(.5, `rgba(15,100,141,${alpha + .05})`);
+      gradient.addColorStop(1, `rgba(31,183,174,${alpha})`);
+      ctx.fillStyle = gradient;
+      ctx.fillRect(zone.x, zone.y, zone.w, zone.h);
+      ctx.save();
+      ctx.beginPath(); ctx.rect(zone.x, zone.y, zone.w, zone.h); ctx.clip();
+      ctx.strokeStyle = `rgba(116,229,226,${.08 + depth * .12})`;
+      ctx.lineWidth = 1.4;
+      for (let line = 0; line < 6; line++) {
+        const y = zone.y + 26 + line * 47 + Math.sin(game.time * 1.2 + line + index) * 5;
+        ctx.beginPath();
+        for (let x = zone.x - 20; x <= zone.x + zone.w + 20; x += 32) {
+          const waveY = y + Math.sin(x * .018 + game.time * 1.5 + line) * (2 + depth * 2);
+          if (x === zone.x - 20) ctx.moveTo(x, waveY); else ctx.lineTo(x, waveY);
+        }
+        ctx.stroke();
+      }
+      const floatingCount = Math.max(2, Math.floor(zone.w / 210));
+      for (let item = 0; item < floatingCount; item++) {
+        const x = zone.x + (item * 197 + index * 83 + game.time * (7 + item % 3)) % zone.w;
+        const y = zone.y + 30 + (item * 79 + Math.sin(game.time + item) * 8) % Math.max(40, zone.h - 50);
+        ctx.save(); ctx.translate(x, y); ctx.rotate(Math.sin(game.time + item) * .07);
+        ctx.globalAlpha = .26 + depth * .24; ctx.fillStyle = item % 2 ? "#8ec8c1" : "#b9d8d1";
+        roundedRect(-8, -3, 16, 6, 2); ctx.fill();
+        ctx.strokeStyle = "rgba(201,249,239,.48)"; ctx.lineWidth = 1; ctx.stroke();
+        ctx.restore();
+      }
+      ctx.restore();
+      const edgeAlpha = .2 + depth * .27;
+      ctx.strokeStyle = `rgba(123,230,220,${edgeAlpha})`; ctx.lineWidth = 2;
+      ctx.setLineDash([12, 12]); ctx.lineDashOffset = -game.time * 8;
+      ctx.strokeRect(zone.x + 2, zone.y + 2, zone.w - 4, zone.h - 4);
+      ctx.setLineDash([]);
+    }
+    for (const stream of game.waterCurrents) {
+      const active = game.waterZones.some((zone) => zone.stage === 0 && zone.level <= .58);
+      if (!active) continue;
+      const pulse = .38 + Math.sin(game.time * 4) * .12;
+      ctx.fillStyle = `rgba(77,222,230,${pulse * .12})`; ctx.fillRect(stream.x, stream.y, stream.w, stream.h);
+      ctx.strokeStyle = `rgba(107,244,238,${pulse})`; ctx.lineWidth = 2;
+      for (let i = 0; i < 4; i++) {
+        const y = stream.y + 34 + i * 48;
+        const shift = (game.time * 34 + i * 42) % stream.w;
+        ctx.beginPath(); ctx.moveTo(stream.x + shift, y); ctx.lineTo(stream.x + shift + 30, y);
+        ctx.lineTo(stream.x + shift + 23, y - 5); ctx.moveTo(stream.x + shift + 30, y); ctx.lineTo(stream.x + shift + 23, y + 5);
+        ctx.stroke();
+      }
+      drawStationLabel(stream.x + stream.w / 2, stream.y + stream.h + 16, stream.label, "#7be9e6");
+    }
+  }
+  function drawFloodedStation() {
+    if (game.levelIndex !== 4) return;
+    for (const wall of game.walls) {
+      ctx.fillStyle = "rgba(0,0,0,.4)"; ctx.fillRect(wall.x + 5, wall.y + 6, wall.w, wall.h);
+      ctx.fillStyle = "#183342"; ctx.fillRect(wall.x, wall.y, wall.w, wall.h);
+      ctx.strokeStyle = "rgba(95,183,191,.4)"; ctx.lineWidth = 1.5;
+      ctx.strokeRect(wall.x + .5, wall.y + .5, wall.w - 1, wall.h - 1);
+      if (wall.w > wall.h && wall.w > 250) {
+        ctx.fillStyle = "rgba(76,174,180,.38)";
+        for (let x = wall.x + 12; x < wall.x + wall.w - 10; x += 40) ctx.fillRect(x, wall.y + 5, 16, 2);
+      }
+    }
+    ctx.save(); ctx.lineCap = "round"; ctx.lineJoin = "round";
+    ctx.strokeStyle = "rgba(81,169,186,.48)"; ctx.lineWidth = 8;
+    ctx.beginPath(); ctx.moveTo(295, 182); ctx.lineTo(295, 58); ctx.lineTo(625, 58);
+    ctx.lineTo(625, 370); ctx.lineTo(800, 370); ctx.lineTo(800, 580);
+    ctx.moveTo(800, 640); ctx.lineTo(800, 730); ctx.lineTo(500, 730); ctx.lineTo(500, 790);
+    ctx.moveTo(800, 730); ctx.lineTo(1120, 730); ctx.lineTo(1120, 790); ctx.stroke();
+    ctx.strokeStyle = "rgba(97,225,222,.7)"; ctx.lineWidth = 2;
+    ctx.setLineDash([5, 12]); ctx.lineDashOffset = -game.time * 18;
+    ctx.beginPath(); ctx.moveTo(295, 182); ctx.lineTo(295, 58); ctx.lineTo(625, 58);
+    ctx.lineTo(625, 370); ctx.lineTo(800, 370); ctx.lineTo(800, 580); ctx.stroke();
+    ctx.restore();
+
+    for (const gate of game.waterGates) {
+      const zone = game.waterZones.find((item) => item.stage === gate.stage);
+      const open = zone && zone.level <= .58;
+      ctx.fillStyle = open ? "rgba(72,227,213,.12)" : "rgba(255,92,93,.14)";
+      ctx.fillRect(gate.x - 5, gate.y - 7, gate.w + 10, gate.h + 14);
+      ctx.strokeStyle = open ? "#64e4d8" : "#ff777a"; ctx.lineWidth = 2;
+      ctx.strokeRect(gate.x, gate.y, gate.w, gate.h);
+      if (open) {
+        for (const side of [gate.x + 8, gate.x + gate.w - 22]) {
+          ctx.fillStyle = "#36515d"; ctx.fillRect(side, gate.y - 10, 14, gate.h + 20);
+          ctx.fillStyle = "#67e4d7"; ctx.fillRect(side + 3, gate.y - 7, 3, gate.h + 14);
+        }
+      } else {
+        for (let x = gate.x + 10; x < gate.x + gate.w; x += 20) {
+          ctx.fillStyle = "#374853"; ctx.fillRect(x, gate.y, 7, gate.h);
+          ctx.fillStyle = "#ffb46f"; ctx.fillRect(x + 2, gate.y + 3, 3, 3);
+        }
+        drawStationLabel(gate.x + gate.w / 2, gate.y + 32, "DEEP WATER · PUMP TO LOWER", "#ffbd75");
+      }
+    }
+
+    for (const pump of game.waterPumps) {
+      const color = pump.active ? "#70e9df" : "#ffc878";
+      const bob = Math.sin(game.time * 2 + pump.pulse) * 1.5;
+      ctx.save(); ctx.translate(pump.x, pump.y + bob);
+      ctx.fillStyle = "rgba(0,0,0,.42)"; roundedRect(-32, -25, 64, 50, 5); ctx.fill();
+      ctx.fillStyle = "#153744"; roundedRect(-35, -29, 64, 50, 5); ctx.fill();
+      ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.shadowColor = color; ctx.shadowBlur = pump.active ? 13 : 5;
+      roundedRect(-35, -29, 64, 50, 5); ctx.stroke(); ctx.shadowBlur = 0;
+      ctx.fillStyle = "#244f58"; ctx.fillRect(-25, -20, 43, 26);
+      ctx.strokeStyle = "#8cc3bb"; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(-4, -7, 11, 0, Math.PI * 2); ctx.stroke();
+      ctx.save(); ctx.translate(-4, -7); ctx.rotate(game.time * (pump.active ? 5 : .6));
+      ctx.beginPath(); ctx.moveTo(-2, -8); ctx.lineTo(2, 8); ctx.moveTo(-8, -2); ctx.lineTo(8, 2); ctx.stroke(); ctx.restore();
+      ctx.fillStyle = color; ctx.shadowColor = color; ctx.shadowBlur = 10;
+      ctx.beginPath(); ctx.arc(20, -19, 3.5 + Math.sin(game.time * 5) * .7, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+      drawStationLabel(pump.x, pump.y + 34, `${pump.label} · ${pump.active ? "RUNNING" : "E TO START"}`, color);
+    }
+
+    for (const hazard of game.waterHazards) {
+      const basin = game.waterZones.find((zone) => zone.stage === hazard.stage);
+      const safe = basin && basin.level <= .58;
+      const pulse = .55 + Math.abs(Math.sin(game.time * (safe ? 2 : 8))) * .4;
+      ctx.fillStyle = safe ? "rgba(75,222,218,.08)" : `rgba(255,71,91,${.08 + pulse * .07})`;
+      ctx.fillRect(hazard.x, hazard.y, hazard.w, hazard.h);
+      ctx.strokeStyle = safe ? "#64ded6" : "#ff6478"; ctx.globalAlpha = pulse;
+      ctx.lineWidth = 2; ctx.setLineDash([8, 6]); ctx.strokeRect(hazard.x + 2, hazard.y + 2, hazard.w - 4, hazard.h - 4);
+      ctx.setLineDash([]); ctx.globalAlpha = 1;
+      drawStationLabel(hazard.x + hazard.w / 2, hazard.y - 16, safe ? "PANEL ISOLATED · SAFE TO REPAIR" : hazard.label, safe ? "#75e9dd" : "#ff8490");
+    }
+
+    drawStationLabel(118, 82, "START · UPPER INTAKE", "#91e7ec");
+    drawStationLabel(620, 80, "INTAKE WORKSHOP · SHALLOW WATER", "#76cbd3");
+    drawStationLabel(1450, 82, "OPTIONAL DRY STORAGE · ENERGY CELL", "#bc9cff");
+    drawStationLabel(800, 370, `BASIN 01 · ${Math.round(game.waterZones[0].level * 100)}% WATER`, game.waterZones[0].level <= .58 ? "#75e9dd" : "#8edce9");
+    drawStationLabel(800, 430, game.waterZones[0].level <= .58 ? "TURBINE CHAMBER · DRAINED" : "TURBINE CHAMBER · SUBMERGED", "#78dfe0");
+    drawStationLabel(800, 715, `BASIN 02 · ${Math.round(game.waterZones[1].level * 100)}% WATER`, game.waterZones[1].level <= .58 ? "#75e9dd" : "#8edce9");
+    drawStationLabel(800, 750, game.waterZones[1].level <= .58 ? "GENERATOR VAULT · SAFE" : "GENERATOR VAULT · UNDERWATER", "#78dfe0");
+    for (const light of game.stationLights) {
+      const active = light.stage === undefined || game.waterPumps[light.stage] && game.waterPumps[light.stage].active;
+      ctx.fillStyle = active ? "#6ee9e2" : "#57737a"; ctx.shadowColor = ctx.fillStyle; ctx.shadowBlur = active ? 12 : 3;
+      ctx.fillRect(light.x - 12, light.y - 4, 24, 8); ctx.shadowBlur = 0;
+      ctx.fillStyle = active ? "rgba(77,220,215,.15)" : "rgba(120,147,151,.07)";
+      ctx.beginPath(); ctx.arc(light.x, light.y + 10, 30, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.restore();
   }
   function drawFirstSparkStation() {
     if (game.levelIndex !== 0) return;
@@ -2294,6 +2650,14 @@
         eraseDarkness(x, y, zone.radius, .97);
       }
     }
+    if (game.levelIndex === 4) {
+      for (const lamp of game.stationLights) {
+        const active = lamp.stage === undefined || game.waterPumps[lamp.stage] && game.waterPumps[lamp.stage].active;
+        if (!active) continue;
+        const x = lamp.x - c.x, y = lamp.y - c.y;
+        eraseDarkness(x, y, 105, .68);
+      }
+    }
     for (const corridorLight of game.corridorLights) {
       if (!corridorLightIsOn(corridorLight)) continue;
       const x = corridorLight.x - c.x, y = corridorLight.y - c.y;
@@ -2359,10 +2723,22 @@
       const x = zone.x - c.x, y = zone.y - c.y, radius = zone.radius;
       if (x < -radius || y < -radius || x > canvas.width + radius || y > canvas.height + radius) continue;
       const glow = ctx.createRadialGradient(x, y, 2, x, y, radius);
-      glow.addColorStop(0, "rgba(255,215,132,.3)");
-      glow.addColorStop(.38, "rgba(255,184,90,.16)");
-      glow.addColorStop(1, "rgba(255,174,79,0)");
+      glow.addColorStop(0, game.levelIndex === 4 ? "rgba(90,231,223,.3)" : "rgba(255,215,132,.3)");
+      glow.addColorStop(.38, game.levelIndex === 4 ? "rgba(66,186,202,.16)" : "rgba(255,184,90,.16)");
+      glow.addColorStop(1, game.levelIndex === 4 ? "rgba(47,165,184,0)" : "rgba(255,174,79,0)");
       ctx.fillStyle = glow; ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+    }
+    if (game.levelIndex === 4) {
+      for (const lamp of game.stationLights) {
+        const active = lamp.stage === undefined || game.waterPumps[lamp.stage] && game.waterPumps[lamp.stage].active;
+        if (!active) continue;
+        const x = lamp.x - c.x, y = lamp.y - c.y, radius = lamp.stage === undefined ? 95 : 135;
+        const glow = ctx.createRadialGradient(x, y, 0, x, y, radius);
+        glow.addColorStop(0, "rgba(93,232,224,.22)");
+        glow.addColorStop(.36, "rgba(60,186,200,.1)");
+        glow.addColorStop(1, "rgba(60,186,200,0)");
+        ctx.fillStyle = glow; ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+      }
     }
     for (const corridorLight of game.corridorLights) {
       if (!corridorLightIsOn(corridorLight)) continue;

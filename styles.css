@@ -88,3 +88,7 @@ button,a{-webkit-tap-highlight-color:transparent}button{font:inherit;color:inher
  .level-actions .button{width:auto;margin:0;white-space:nowrap}
  @media(max-width:760px){.level-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.level-card{min-height:142px}.panel-bottom{align-items:stretch}.level-progress{justify-content:space-between}}
  @media(max-width:480px){.level-card{min-height:138px;padding:10px;gap:5px}.level-status{font-size:6px}.level-name{font-size:10px}.level-description{font-size:8px}.panel-bottom{gap:10px}.level-progress{width:100%}.level-actions{width:100%;display:grid;grid-template-columns:1fr 1fr}.level-actions .button{justify-content:center;gap:6px;padding:0 7px;font-size:7px}}
+ .volume-row{display:grid;grid-template-columns:minmax(105px,1fr) minmax(100px,2fr) 42px;align-items:center;gap:14px;padding:12px 0;border-bottom:1px solid var(--line);color:#9eabc0;font-size:11px}
+ .volume-row input{width:100%;accent-color:#58bdff;cursor:pointer}
+ .volume-row output{color:#dcecff;text-align:right;font:10px 'DM Mono',monospace}
+ .volume-row input:focus-visible,.toggle:focus-visible{outline:2px solid #78caff;outline-offset:3px}

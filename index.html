@@ -91,12 +91,15 @@
 
       <div class="screen screen-panel" id="settings-screen">
         <div class="panel-card settings-panel">
-          <button class="icon-button panel-close" data-action="menu" aria-label="Close">×</button>
+          <button class="icon-button panel-close" data-action="back-settings" aria-label="Back to previous screen">×</button>
           <div class="eyebrow"><span class="eyebrow-line"></span> SYSTEM PREFERENCES</div>
           <h2>GAME <span>SETTINGS</span></h2>
           <div class="setting-row"><div><b>SCREEN SHAKE</b><small>Subtle impact feedback when danger gets close.</small></div><button class="toggle" id="shake-toggle" aria-pressed="true">ON</button></div>
-          <div class="setting-row"><div><b>AMBIENT AUDIO</b><small>Sound hooks are ready for a future audio pass.</small></div><button class="toggle" id="audio-toggle" aria-pressed="false">OFF</button></div>
-          <div class="settings-tip">TIP: Brightness falls as the station loses power. Keep an eye on your flashlight battery.</div>
+          <div class="setting-row"><div><b>BACKGROUND MUSIC</b><small>Adaptive ambient themes for the menu and active shifts.</small></div><button class="toggle" id="music-toggle" aria-pressed="true">ON</button></div>
+          <label class="volume-row" for="music-volume"><span>Music volume</span><input id="music-volume" type="range" min="0" max="100" step="1" value="24"><output id="music-volume-value" for="music-volume">24%</output></label>
+          <div class="setting-row"><div><b>SOUND EFFECTS</b><small>Footsteps, pickups, repairs, switches, and danger alerts.</small></div><button class="toggle" id="sound-effects-toggle" aria-pressed="true">ON</button></div>
+          <label class="volume-row" for="sound-effects-volume"><span>Effects volume</span><input id="sound-effects-volume" type="range" min="0" max="100" step="1" value="55"><output id="sound-effects-volume-value" for="sound-effects-volume">55%</output></label>
+          <div class="settings-tip">Audio starts after your first click or key press. Preferences are saved on this device. Brightness falls as the station loses power, so keep an eye on your flashlight battery.</div>
         </div>
       </div>
 
@@ -195,6 +198,7 @@
           <div class="modal-symbol">Ⅱ</div><div class="eyebrow">SHIFT PAUSED</div><h2>TAKE A <span>BREATHER</span></h2>
           <p>Your progress is safe. The station can wait a moment.</p>
           <button class="button button-primary" data-action="resume">RESUME SHIFT <span>→</span></button>
+          <button class="button button-quiet" data-action="settings">AUDIO SETTINGS <span>♫</span></button>
           <button class="button button-quiet" data-action="restart">RESTART LEVEL <span>↻</span></button>
           <button class="button button-quiet" data-action="menu">MAIN MENU <span>⌂</span></button>
         </div>

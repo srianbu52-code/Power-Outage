@@ -56,10 +56,18 @@
     coreStability: 100, coreSwitches: [], coreControl: null, coreNodes: [], coreNodeSequence: [2, 0, 3, 1], coreNodeStep: 0, coreRoutingArmed: false, coreRoutingComplete: false, coreStabilized: false, coreFailure: null, coreFailureTimer: 34, coreFailuresHandled: 0, coreStep: 0, decor: [], exit: null,
     keys: Object.create(null), camera: { x: 0, y: 0 }, time: 0,
     flashlight: null, repair: null, darkness: 12, battery: 100, lowBatteryWarned: false, stationPower: 0, stationPowerTarget: 0,
-    health: 100, lowHealthWarned: false, kits: 0, inventory: { batteries: 0, energyCells: 0, keycards: 0, supplies: 0 }, score: 0, restored: 0, bonusSummary: null, lastDamage: 0,
+    health: 100, lowHealthWarned: false, kits: 0, inventory: { batteries: 0, energyCells: 0, keycards: 0, supplies: 0 }, score: 0, restored: 0, bonusSummary: null, lastDamage: 0, lastMovementSound: 0, darknessWarningCooldown: 0,
     toastTimeout: null, scoreTimeout: null, tutorialStep: 0, tutorialMoved: 0, tutorialFlashlightToggledOff: false, lastFrame: 0, shake: 0, levelStartScore: 0
   };
   let audioContext = null;
+  let musicBus = null;
+  let effectsBus = null;
+  let musicTimer = null;
+  let musicStep = 0;
+  let musicScene = null;
+  let desiredMusicScene = null;
+  let audioUnlocked = false;
+  let settingsReturnScreen = "menu-screen";
 
   function readProgress() {
     try {
@@ -92,8 +100,21 @@
     game.enemies.forEach((enemy) => { enemy.path = null; enemy.nextPathAt = 0; });
   }
   function readSettings() {
-    try { return Object.assign({ shake: true, audio: false }, JSON.parse(localStorage.getItem("powerOutageSettings") || "{}")); }
-    catch (error) { console.warn("Settings could not be loaded.", error); return { shake: true, audio: false }; }
+    try {
+      const value = JSON.parse(localStorage.getItem("powerOutageSettings") || "{}");
+      return {
+        shake: typeof value.shake === "boolean" ? value.shake : true,
+        musicOn: typeof value.musicOn === "boolean" ? value.musicOn : true,
+        soundEffectsOn: typeof value.soundEffectsOn === "boolean"
+          ? value.soundEffectsOn
+          : typeof value.audio === "boolean" ? value.audio : true,
+        musicVolume: clamp(Number.isFinite(Number(value.musicVolume)) ? Number(value.musicVolume) : .24, 0, 1),
+        soundEffectsVolume: clamp(Number.isFinite(Number(value.soundEffectsVolume)) ? Number(value.soundEffectsVolume) : .55, 0, 1)
+      };
+    } catch (error) {
+      console.warn("Settings could not be loaded.", error);
+      return { shake: true, musicOn: true, soundEffectsOn: true, musicVolume: .24, soundEffectsVolume: .55 };
+    }
   }
   function saveProgress() {
     try { localStorage.setItem("powerOutageProgress", JSON.stringify(saved)); }
@@ -106,6 +127,12 @@
 
   function showScreen(id) {
     screens.forEach((screen) => screen.classList.toggle("active", screen.id === id));
+    desiredMusicScene = id === "settings-screen"
+      ? settingsReturnScreen === "pause-screen" ? "gameplay" : "menu"
+      : ["menu-screen", "how-screen", "levels-screen"].includes(id)
+      ? "menu"
+      : ["hud-screen", "inventory-screen", "repair-screen", "pause-screen"].includes(id) ? "gameplay" : null;
+    syncMusic();
   }
   function showToast(message) {
     const toast = $("toast");
@@ -170,21 +197,91 @@
     $("progress-stars").textContent = `${totalStars}/30`;
   }
 
-  function activateAudioHook(frequency = 440, duration = .12, type = "sine") {
-    if (!settings.audio) return;
+  function ensureAudioGraph() {
+    if (audioContext) return true;
+    const AudioContextConstructor = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContextConstructor) return false;
     try {
-      const AudioContext = window.AudioContext || window.webkitAudioContext;
-      if (!AudioContext) return;
-      audioContext = audioContext || new AudioContext();
-      const oscillator = audioContext.createOscillator();
-      const gain = audioContext.createGain();
-      oscillator.type = type;
-      oscillator.frequency.value = frequency;
-      gain.gain.setValueAtTime(0.035, audioContext.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, audioContext.currentTime + duration);
-      oscillator.connect(gain); gain.connect(audioContext.destination);
-      oscillator.start(); oscillator.stop(audioContext.currentTime + duration + .01);
-    } catch (error) { console.warn("Audio effect unavailable.", error); }
+      audioContext = new AudioContextConstructor();
+      musicBus = audioContext.createGain();
+      effectsBus = audioContext.createGain();
+      musicBus.connect(audioContext.destination);
+      effectsBus.connect(audioContext.destination);
+      applyAudioVolumes();
+      return true;
+    } catch (error) {
+      console.warn("Web Audio could not be initialized.", error);
+      audioContext = null;
+      musicBus = null;
+      effectsBus = null;
+      return false;
+    }
+  }
+  function applyAudioVolumes() {
+    if (!audioContext || !musicBus || !effectsBus) return;
+    const now = audioContext.currentTime;
+    musicBus.gain.setTargetAtTime(settings.musicOn ? settings.musicVolume : 0, now, .035);
+    effectsBus.gain.setTargetAtTime(settings.soundEffectsOn ? settings.soundEffectsVolume : 0, now, .025);
+  }
+  function unlockAudio() {
+    if (!ensureAudioGraph()) return;
+    audioUnlocked = true;
+    if (audioContext.state === "suspended") {
+      audioContext.resume().then(syncMusic).catch((error) => console.warn("Audio could not be resumed.", error));
+    } else syncMusic();
+  }
+  function playTone(frequency, duration, type, bus, volume = .1, attack = .012) {
+    if (!audioContext || !bus || audioContext.state !== "running") return;
+    const oscillator = audioContext.createOscillator();
+    const envelope = audioContext.createGain();
+    const now = audioContext.currentTime;
+    oscillator.type = type;
+    oscillator.frequency.setValueAtTime(frequency, now);
+    envelope.gain.setValueAtTime(.0001, now);
+    envelope.gain.exponentialRampToValueAtTime(Math.max(.0002, volume), now + attack);
+    envelope.gain.exponentialRampToValueAtTime(.0001, now + duration);
+    oscillator.connect(envelope);
+    envelope.connect(bus);
+    oscillator.start(now);
+    oscillator.stop(now + duration + .02);
+  }
+  function stopMusic() {
+    if (musicTimer !== null) clearTimeout(musicTimer);
+    musicTimer = null;
+    musicScene = null;
+  }
+  function syncMusic() {
+    applyAudioVolumes();
+    const nextScene = audioUnlocked && settings.musicOn && settings.musicVolume > 0 ? desiredMusicScene : null;
+    if (nextScene === musicScene) return;
+    stopMusic();
+    if (!nextScene || !audioContext || audioContext.state !== "running") return;
+    musicScene = nextScene;
+    musicStep = 0;
+    const menuNotes = [220, 261.63, 329.63, 392, 329.63, 293.66, 261.63, 349.23];
+    const gameNotes = [146.83, 174.61, 220, 196, 146.83, 164.81, 220, 174.61];
+    const scheduleBeat = () => {
+      if (musicScene !== nextScene || !settings.musicOn || !audioContext || audioContext.state !== "running") return;
+      const notes = nextScene === "menu" ? menuNotes : gameNotes;
+      const note = notes[musicStep % notes.length];
+      playTone(note, .42, "triangle", musicBus, .13);
+      playTone(note * 1.5, .82, "sine", musicBus, .035, .08);
+      if (musicStep % 4 === 0) playTone(note / 2, 1.35, "sine", musicBus, .075, .08);
+      musicStep++;
+      musicTimer = setTimeout(scheduleBeat, nextScene === "menu" ? 520 : 430);
+    };
+    scheduleBeat();
+  }
+  function activateAudioHook(frequency = 440, duration = .12, type = "sine") {
+    if (!settings.soundEffectsOn || !audioUnlocked || !ensureAudioGraph()) return;
+    playTone(frequency, duration, type, effectsBus, .13);
+  }
+  function playOutcomeSound(won) {
+    if (!settings.soundEffectsOn || !audioUnlocked || !ensureAudioGraph()) return;
+    const notes = won ? [523.25, 659.25, 783.99] : [220, 164.81, 110];
+    notes.forEach((note, index) => {
+      setTimeout(() => playTone(note, won ? .32 : .42, won ? "triangle" : "sawtooth", effectsBus, .22, .025), index * 115);
+    });
   }
 
   function startLevel(index) {
@@ -193,6 +290,7 @@
     const level = LEVELS[index];
     game.state = "playing";
     game.time = 0; game.darkness = 12; game.battery = 100; game.lowBatteryWarned = false; game.health = 100; game.lowHealthWarned = false;
+    game.lastMovementSound = 0; game.darknessWarningCooldown = 0;
     game.kits = 0; game.inventory = { batteries: 0, energyCells: 0, keycards: 0, supplies: 0 };
     game.score = 0; game.restored = 0; game.bonusSummary = null; game.lastDamage = 0;
     game.damageRecovery = 0; game.disturbance = null; game.enemyWarningCooldown = 0; game.enemyWarning = Infinity; game.lastFootstep = 0;
@@ -1575,6 +1673,10 @@
     if (speed > 2) {
       p.walk += moved * 0.075;
       game.tutorialMoved += moved;
+      if (game.time >= game.lastMovementSound + .34) {
+        game.lastMovementSound = game.time;
+        activateAudioHook(92 + (game.levelIndex % 3) * 18, .055, "triangle");
+      }
       if (game.levelIndex === 3 && !p.hidden && game.time >= game.lastFootstep + 1.8) {
         game.lastFootstep = game.time;
         game.disturbance = { x: p.x, y: p.y, radius: 210, until: game.time + 1.25 };
@@ -2057,6 +2159,10 @@
       : level.tutorial
       ? clamp(12 + game.time * 0.025, 12, 30)
       : clamp(12 + game.time * level.darknessRate * 2.45 + (game.levelIndex === 7 && game.stormOutageActive ? 12 : 0) + (game.levelIndex === 8 && game.coreFailure && game.coreFailure.phase === "offline" ? 9 : 0), 12, 100);
+    if (game.darkness >= 72 && game.time >= game.darknessWarningCooldown) {
+      game.darknessWarningCooldown = game.time + 12;
+      activateAudioHook(240, .24, "sawtooth");
+    }
     if ((level.tutorial || game.levelIndex === 1) && game.stationPower < game.stationPowerTarget) {
       game.stationPower = Math.min(game.stationPowerTarget, game.stationPower + dt * .22);
     }
@@ -3499,6 +3605,7 @@
       game.bonusSummary = { mission: 0, efficiency: 0, exploration: 0, survival: 0, stars: 0 };
     }
     game.state = won ? "won" : "lost";
+    playOutcomeSound(won);
     showScreen("result-screen");
     $("result-symbol").textContent = won ? "ϟ" : "!";
     $("result-eyebrow").textContent = won ? "MISSION COMPLETE" : "SHIFT TERMINATED";
@@ -6205,7 +6312,14 @@
       case "play": startLevel(game.levelIndex <= saved.unlocked ? game.levelIndex : saved.unlocked); break;
       case "how": showScreen("how-screen"); break;
       case "levels": buildLevelButtons(); showScreen("levels-screen"); break;
-      case "settings": syncSettings(); showScreen("settings-screen"); break;
+      case "settings": {
+        const activeScreen = screens.find((screen) => screen.classList.contains("active"));
+        settingsReturnScreen = activeScreen ? activeScreen.id : "menu-screen";
+        syncSettings();
+        showScreen("settings-screen");
+        break;
+      }
+      case "back-settings": showScreen(settingsReturnScreen); break;
       case "menu": game.state = "menu"; showScreen("menu-screen"); break;
       case "inventory":
         if (game.state === "playing") {
@@ -6224,7 +6338,10 @@
         if (game.state === "paused") { stopPlayerMotion(); game.state = "playing"; showScreen("hud-screen"); }
         break;
       case "cancel-repair": cancelGeneratorRepair(); break;
-      case "restart": startLevel(game.levelIndex); break;
+      case "restart":
+        activateAudioHook(330, .16, "triangle");
+        startLevel(game.levelIndex);
+        break;
       case "next": startLevel(Math.min(game.levelIndex + 1, saved.unlocked)); break;
       default: break;
     }
@@ -6232,10 +6349,19 @@
   function syncSettings() {
     $("shake-toggle").setAttribute("aria-pressed", String(settings.shake));
     $("shake-toggle").textContent = settings.shake ? "ON" : "OFF";
-    $("audio-toggle").setAttribute("aria-pressed", String(settings.audio));
-    $("audio-toggle").textContent = settings.audio ? "ON" : "OFF";
+    $("music-toggle").setAttribute("aria-pressed", String(settings.musicOn));
+    $("music-toggle").textContent = settings.musicOn ? "ON" : "OFF";
+    $("sound-effects-toggle").setAttribute("aria-pressed", String(settings.soundEffectsOn));
+    $("sound-effects-toggle").textContent = settings.soundEffectsOn ? "ON" : "OFF";
+    $("music-volume").value = String(Math.round(settings.musicVolume * 100));
+    $("music-volume-value").textContent = `${Math.round(settings.musicVolume * 100)}%`;
+    $("sound-effects-volume").value = String(Math.round(settings.soundEffectsVolume * 100));
+    $("sound-effects-volume-value").textContent = `${Math.round(settings.soundEffectsVolume * 100)}%`;
+    applyAudioVolumes();
+    syncMusic();
   }
   document.addEventListener("click", (event) => {
+    unlockAudio();
     const action = event.target.closest("[data-action]");
     if (action) { handleAction(action.dataset.action); return; }
     const terminal = event.target.closest("[data-terminal]");
@@ -6244,10 +6370,32 @@
     if (levelButton && !levelButton.disabled) startLevel(Number(levelButton.dataset.level));
   });
   $("shake-toggle").addEventListener("click", () => { settings.shake = !settings.shake; saveSettings(); syncSettings(); });
-  $("audio-toggle").addEventListener("click", () => { settings.audio = !settings.audio; saveSettings(); syncSettings(); if (settings.audio) activateAudioHook(); });
+  $("music-toggle").addEventListener("click", () => {
+    settings.musicOn = !settings.musicOn;
+    saveSettings();
+    syncSettings();
+    if (settings.musicOn) unlockAudio();
+  });
+  $("sound-effects-toggle").addEventListener("click", () => {
+    settings.soundEffectsOn = !settings.soundEffectsOn;
+    saveSettings();
+    syncSettings();
+    if (settings.soundEffectsOn) { unlockAudio(); activateAudioHook(660, .1, "triangle"); }
+  });
+  $("music-volume").addEventListener("input", (event) => {
+    settings.musicVolume = Number(event.target.value) / 100;
+    saveSettings();
+    syncSettings();
+  });
+  $("sound-effects-volume").addEventListener("input", (event) => {
+    settings.soundEffectsVolume = Number(event.target.value) / 100;
+    saveSettings();
+    syncSettings();
+  });
   $("brand-home").addEventListener("click", (event) => { event.preventDefault(); handleAction("menu"); });
 
   document.addEventListener("keydown", (event) => {
+    unlockAudio();
     if (game.state === "repairing") {
       event.preventDefault();
       if (event.code === "Escape") cancelGeneratorRepair();
@@ -6307,5 +6455,6 @@
   buildLevelButtons();
   syncSettings();
   resizeCanvas();
+  desiredMusicScene = "menu";
   requestAnimationFrame(frame);
 })();

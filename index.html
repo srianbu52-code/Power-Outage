@@ -76,7 +76,16 @@
           <h2>THE <span>STATION</span></h2>
           <p class="panel-subtitle">Restore each sector to unlock the next. Your progress is saved automatically.</p>
           <div class="level-grid" id="level-grid"></div>
-          <div class="panel-bottom"><span id="progress-label">0 / 10 SECTORS RESTORED</span><button class="button button-primary button-small" data-action="play">CONTINUE <span>→</span></button></div>
+          <div class="panel-bottom">
+            <div class="level-progress" aria-live="polite">
+              <div><small>LEVELS COMPLETED</small><b id="progress-completed">0/10</b></div>
+              <div><small>STARS EARNED</small><b id="progress-stars">0/30</b></div>
+            </div>
+            <div class="level-actions">
+              <button class="button button-quiet button-small" data-action="menu">BACK TO MAIN MENU <span>←</span></button>
+              <button class="button button-primary button-small" data-action="play">CONTINUE <span>→</span></button>
+            </div>
+          </div>
         </div>
       </div>
 

@@ -135,16 +135,39 @@
   function buildLevelButtons() {
     const grid = $("level-grid");
     grid.replaceChildren();
+    const totalStars = saved.levelStars.reduce((sum, stars) => sum + stars, 0);
     LEVELS.forEach((level, index) => {
       const button = document.createElement("button");
       const unlocked = index <= saved.unlocked;
-      button.className = `level-card${unlocked ? " unlocked" : ""}`;
+      const completed = index < saved.completed;
+      const stars = saved.levelStars[index];
+      button.className = `level-card${unlocked ? " unlocked" : " locked"}${completed ? " complete" : ""}`;
       button.disabled = !unlocked;
+      button.type = "button";
       button.dataset.level = String(index);
-      button.innerHTML = `<span class="level-num">SECTOR ${String(index + 1).padStart(2, "0")}</span><span class="level-name">${level.name}</span><span class="level-tag">${unlocked ? (index < saved.completed ? "✓" : "↗") : "🔒"}</span>`;
+      const status = completed ? "✓ COMPLETE" : unlocked ? "↗ OPEN" : "🔒 LOCKED";
+      button.setAttribute("aria-label", `Level ${index + 1}: ${level.name}. ${completed ? "Completed" : unlocked ? "Unlocked" : "Locked"}. ${level.description}`);
+      const number = document.createElement("span");
+      number.className = "level-num";
+      number.textContent = `SECTOR ${String(index + 1).padStart(2, "0")}`;
+      const state = document.createElement("span");
+      state.className = "level-status";
+      state.textContent = status;
+      const name = document.createElement("span");
+      name.className = "level-name";
+      name.textContent = level.name;
+      const description = document.createElement("span");
+      description.className = "level-description";
+      description.textContent = level.description;
+      const rating = document.createElement("span");
+      rating.className = "level-stars";
+      rating.setAttribute("aria-label", `${stars} of 3 stars earned`);
+      rating.textContent = `${"★".repeat(stars)}${"☆".repeat(3 - stars)}`;
+      button.append(number, state, name, description, rating);
       grid.appendChild(button);
     });
-    $("progress-label").textContent = `${saved.completed} / 10 SECTORS RESTORED`;
+    $("progress-completed").textContent = `${saved.completed}/10`;
+    $("progress-stars").textContent = `${totalStars}/30`;
   }
 
   function activateAudioHook(frequency = 440, duration = .12, type = "sine") {

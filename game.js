@@ -3607,6 +3607,8 @@
     game.state = won ? "won" : "lost";
     playOutcomeSound(won);
     showScreen("result-screen");
+    $("result-card").classList.toggle("is-win", won);
+    $("result-card").classList.toggle("is-loss", !won);
     $("result-symbol").textContent = won ? "ϟ" : "!";
     $("result-eyebrow").textContent = won ? "MISSION COMPLETE" : "SHIFT TERMINATED";
     $("result-title").innerHTML = won
@@ -5808,7 +5810,22 @@
       const style = g.style || 0;
       const color = g.repaired ? game.levelIndex === 8 || game.levelIndex === 9 ? "#68e9ff" : "#ffd46e" : colors[style];
       const pulse = 1 + Math.sin(g.pulse) * .1;
-      ctx.save(); ctx.translate(g.x, g.y); ctx.scale(pulse, pulse);
+      const repairing = game.state === "repairing" && game.repair && game.repair.generator === g;
+      ctx.save(); ctx.translate(g.x, g.y);
+      if (repairing) {
+        ctx.strokeStyle = "rgba(110,220,255,.82)";
+        ctx.lineWidth = 2;
+        ctx.shadowColor = "#6edcff";
+        ctx.shadowBlur = 16;
+        ctx.setLineDash([8, 6]);
+        ctx.lineDashOffset = -g.pulse * 5;
+        ctx.beginPath();
+        ctx.arc(0, 0, 39 + Math.sin(g.pulse * 1.7) * 2, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.shadowBlur = 0;
+      }
+      ctx.scale(pulse, pulse);
       ctx.globalAlpha = g.repaired ? .16 : .12; ctx.fillStyle = color; ctx.beginPath(); ctx.arc(0, 0, 45, 0, Math.PI * 2); ctx.fill();
       ctx.globalAlpha = 1;
       ctx.fillStyle = "#151e2c";

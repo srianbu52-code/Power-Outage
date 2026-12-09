@@ -28,7 +28,7 @@
     { name: "Lost Underground", zone: "UNDERGROUND RESEARCH FACILITY", objective: "Find the first navigation terminal", generators: 1, darknessRate: 0.3, enemies: 3, palette: ["#101b31", "#202944", "#59d9d4"], description: "Explore the collapsed tunnels, uncover the main generator route, and reconnect the underground grid." },
     { name: "Lightning Storm", zone: "EXTERNAL GRID", objective: "Enter the storm-damaged facility", generators: 3, darknessRate: 0.34, enemies: 4, palette: ["#101b31", "#273956", "#75e3ff"], description: "A violent electrical storm has severed the external grid." },
     { name: "Last Power Source", zone: "CENTRAL POWER DIVISION", objective: "Restore four power sections", generators: 4, darknessRate: 0.42, enemies: 5, palette: ["#10182b", "#242341", "#56e6ff"], description: "The central power network is failing. Restore four sections and stabilize the last energy source." },
-    { name: "Final Restoration", zone: "POWER CORE", objective: "Restore all 5 core generators", generators: 5, darknessRate: 0.45, enemies: 6, palette: ["#29233f", "#443250", "#ffe17b"], description: "One final shift. Bring the entire station back to life." }
+    { name: "Final Restoration", zone: "POWER CORE", objective: "Activate the reactor control terminals", generators: 5, darknessRate: 0.45, enemies: 1, palette: ["#11152e", "#29264b", "#6ce9ff"], description: "One final shift. Bring the entire station back to life." }
   ];
   const tutorialObjectives = [
     "STEP 1/7 · Move using WASD or the arrow keys",
@@ -65,10 +65,26 @@
     try {
       const value = JSON.parse(localStorage.getItem("powerOutageProgress") || "{}");
       const unlocked = Math.max(0, Math.min(9, Number(value.unlocked) || 0));
-      return { unlocked, completed: Math.max(unlocked, Math.min(10, Number(value.completed) || unlocked)), best: Number(value.best) || 0 };
+      const readArray = (key, maximum) => Array.from({ length: LEVELS.length }, (_, index) => {
+        const entry = Number(Array.isArray(value[key]) ? value[key][index] : 0);
+        return Number.isFinite(entry) ? clamp(Math.floor(entry), 0, maximum) : 0;
+      });
+      return {
+        unlocked,
+        completed: Math.max(unlocked, Math.min(10, Number(value.completed) || unlocked)),
+        best: Math.max(0, Number(value.best) || 0),
+        levelScores: readArray("levelScores", Number.MAX_SAFE_INTEGER),
+        levelStars: readArray("levelStars", 3),
+        levelBonusItems: readArray("levelBonusItems", 99)
+      };
     } catch (error) {
       console.warn("Progress could not be loaded.", error);
-      return { unlocked: 0, completed: 0, best: 0 };
+      return {
+        unlocked: 0, completed: 0, best: 0,
+        levelScores: Array(LEVELS.length).fill(0),
+        levelStars: Array(LEVELS.length).fill(0),
+        levelBonusItems: Array(LEVELS.length).fill(0)
+      };
     }
   }
   function invalidateNavigation() {
@@ -274,9 +290,46 @@
     game.coreFailuresHandled = 0;
     game.coreStep = 0;
     game.coreRevealShown = false;
+    game.finalTerminals = index === 9 ? [
+      { id: 0, x: 300, y: 170, label: "REACTOR TERMINAL 01", active: false, pulse: 0 },
+      { id: 1, x: 800, y: 170, label: "REACTOR TERMINAL 02", active: false, pulse: 1.2 },
+      { id: 2, x: 1300, y: 170, label: "REACTOR TERMINAL 03", active: false, pulse: 2.4 }
+    ] : [];
+    game.finalTerminalCount = 0;
+    game.finalStabilizers = index === 9 ? [
+      { id: 0, x: 660, y: 820, label: "NORTH-WEST STABILIZER", active: false, pulse: 0, radius: 175 },
+      { id: 1, x: 940, y: 820, label: "NORTH-EAST STABILIZER", active: false, pulse: 1.2, radius: 175 },
+      { id: 2, x: 660, y: 920, label: "SOUTH-WEST STABILIZER", active: false, pulse: 2.4, radius: 175 },
+      { id: 3, x: 940, y: 920, label: "SOUTH-EAST STABILIZER", active: false, pulse: 3.6, radius: 175 }
+    ] : [];
+    game.finalNodes = index === 9 ? [
+      { id: 0, x: 700, y: 865, label: "NODE 01", color: "#64d9ff", pulse: 0 },
+      { id: 1, x: 765, y: 865, label: "NODE 02", color: "#84f4d4", pulse: 1.2 },
+      { id: 2, x: 835, y: 865, label: "NODE 03", color: "#ba9cff", pulse: 2.4 },
+      { id: 3, x: 900, y: 865, label: "NODE 04", color: "#ffd277", pulse: 3.6 }
+    ] : [];
+    game.finalNodeSequences = [[1, 3, 0], [2, 0, 3, 1]];
+    game.finalNodeSequenceIndex = 0;
+    game.finalNodeStep = 0;
+    game.finalConnections = [];
+    game.finalRoutingArmed = false;
+    game.finalRoutingComplete = false;
+    game.finalControl = index === 9 ? { x: 800, y: 750, label: "REACTOR CONTROL", pulse: 0 } : null;
+    game.finalEntity = index === 9 ? {
+      x: 800, y: 870, patrol: [{ x: 760, y: 835 }, { x: 840, y: 835 }, { x: 840, y: 905 }, { x: 760, y: 905 }],
+      patrolIndex: 0, speed: 58, phase: 0, state: "dormant", attackPhase: "idle",
+      attackTimer: 0, attackCooldown: 2.8, searchUntil: 0, retreatUntil: 0,
+      stuck: 0, active: false, contained: false, lastSeen: null
+    } : null;
+    game.finalPowerReady = false;
+    game.finalBossWarningShown = false;
+    game.finalRestorationProgress = 0;
+    game.finalRestoring = false;
+    game.finalStability = 18;
+    game.finalStep = 0;
     game.world = index === 0 ? { width: 960, height: 680 } : WORLD;
-    game.walls = index === 0 ? makeFirstSparkWalls() : index === 1 ? makeDarkCorridorWalls() : index === 2 ? makeElectricTroubleWalls() : index === 3 ? makeShadowsAwakeWalls() : index === 4 ? makeFloodedStationWalls() : index === 5 ? makeEmergencyModeWalls() : index === 6 ? makeLostUndergroundWalls() : index === 7 ? makeLightningStormWalls() : index === 8 ? makeLastPowerSourceWalls() : [];
-    game.furniture = index === 0 ? makeFirstSparkFurniture() : index === 1 ? makeDarkCorridorFurniture() : index === 5 ? makeEmergencyModeFurniture() : index === 8 ? makeLastPowerSourceFurniture() : [];
+    game.walls = index === 0 ? makeFirstSparkWalls() : index === 1 ? makeDarkCorridorWalls() : index === 2 ? makeElectricTroubleWalls() : index === 3 ? makeShadowsAwakeWalls() : index === 4 ? makeFloodedStationWalls() : index === 5 ? makeEmergencyModeWalls() : index === 6 ? makeLostUndergroundWalls() : index === 7 ? makeLightningStormWalls() : index === 8 ? makeLastPowerSourceWalls() : index === 9 ? makeFinalRestorationWalls() : [];
+    game.furniture = index === 0 ? makeFirstSparkFurniture() : index === 1 ? makeDarkCorridorFurniture() : index === 5 ? makeEmergencyModeFurniture() : index === 8 ? makeLastPowerSourceFurniture() : index === 9 ? makeFinalRestorationFurniture() : [];
     game.stationLights = index === 0
       ? [{ x: 72, y: 48 }, { x: 500, y: 320 }, { x: 850, y: 50 }, { x: 875, y: 450 }]
       : index === 4
@@ -314,12 +367,14 @@
                 ? game.stormShelters.map(({ x, y, radius }) => ({ x, y, radius }))
                 : index === 8
                   ? [{ x: 110, y: 145, radius: 98 }, { x: 800, y: 510, radius: 92 }]
+                    : index === 9
+                      ? [{ x: 140, y: 500, radius: 98 }]
         : [];
     game.securityLights = index === 3 ? [
       { x: 355, y: 112, label: "INTAKE EMERGENCY LIGHT", radius: 235, activeUntil: 0, cooldownUntil: 0 },
       { x: 820, y: 445, label: "RESEARCH EMERGENCY LIGHT", radius: 235, activeUntil: 0, cooldownUntil: 0 },
       { x: 1435, y: 735, label: "SECURITY EMERGENCY LIGHT", radius: 235, activeUntil: 0, cooldownUntil: 0 }
-    ] : index === 8 ? game.coreSwitches : [];
+    ] : index === 8 ? game.coreSwitches : index === 9 ? game.finalStabilizers : [];
     game.hidingSpots = index === 3 ? [
       { x: 460, y: 230, label: "STORAGE LOCKER", occupied: false },
       { x: 980, y: 625, label: "SECURITY CLOSET", occupied: false },
@@ -399,13 +454,13 @@
     game.tutorialStep = level.tutorial ? 0 : 4;
     game.tutorialFlashlightToggledOff = false;
     game.tutorialMoved = 0; game.levelStartScore = 0;
-    game.player = { x: index === 4 || index === 5 || index === 6 || index === 7 || index === 8 ? 110 : 105, y: index === 4 || index === 5 || index === 6 || index === 7 || index === 8 ? 145 : 120, vx: 0, vy: 0, facing: 0, lightOn: true, walk: 0, hidden: false };
+    game.player = { x: index === 9 ? 140 : index === 4 || index === 5 || index === 6 || index === 7 || index === 8 ? 110 : 105, y: index === 9 ? 500 : index === 4 || index === 5 || index === 6 || index === 7 || index === 8 ? 145 : 120, vx: 0, vy: 0, facing: 0, lightOn: true, walk: 0, hidden: false };
     game.flashlight = { x: game.player.x, y: game.player.y, facing: game.player.facing };
     game.generators = [];
     game.items = [];
     game.enemies = [];
     game.particles = [];
-    game.obstacles = index === 2 ? makeElectricTroubleObstacles() : index === 3 ? makeShadowsAwakeObstacles() : index === 4 ? makeFloodedStationObstacles() : index === 5 ? makeEmergencyModeObstacles() : index === 6 ? makeLostUndergroundObstacles() : index === 7 ? makeLightningStormObstacles() : index <= 1 ? [] : makeObstacles(index);
+    game.obstacles = index === 2 ? makeElectricTroubleObstacles() : index === 3 ? makeShadowsAwakeObstacles() : index === 4 ? makeFloodedStationObstacles() : index === 5 ? makeEmergencyModeObstacles() : index === 6 ? makeLostUndergroundObstacles() : index === 7 ? makeLightningStormObstacles() : index === 9 ? makeFinalRestorationObstacles() : index <= 1 ? [] : makeObstacles(index);
     game.decor = makeDecor(index);
     game.doors = index === 3
       ? [{ x: 1300, y: 610, w: 30, h: 100, locked: true }]
@@ -422,7 +477,11 @@
             { id: "section-4", x: 1080, y: 500, w: 24, h: 100, locked: true, label: "EAST SERVICE GATE", coreSections: 3 },
             { id: "reactor", x: 1300, y: 558, w: 24, h: 102, locked: true, label: "CORE REACTOR BULKHEAD", requiresCoreStabilized: true }
           ]
-          : index >= 9 ? [{ x: 1300, y: 610, w: 30, h: 100, locked: true }] : [];
+          : index === 9 ? [
+            { id: "reactor-link-1", x: 520, y: 430, w: 24, h: 140, locked: true, label: "WEST REACTOR BULKHEAD", requiresTerminals: 1 },
+            { id: "reactor-link-2", x: 1080, y: 430, w: 24, h: 140, locked: true, label: "EAST REACTOR BULKHEAD", requiresTerminals: 2 },
+            { id: "reactor-core", x: 720, y: 688, w: 160, h: 24, locked: true, label: "CORE ACCESS GATE", requiresTerminals: 3 }
+          ] : [];
     game.exit = index === 0
       ? { door: { x: 690, y: 110, w: 20, h: 70 }, x: 850, y: 130, unlocked: false }
       : index === 1
@@ -462,8 +521,8 @@
     ] : index === 8 ? [
       { x: 320, y: 220 }, { x: 800, y: 220 }, { x: 1280, y: 220 }, { x: 800, y: 820 }
     ] : index === 9 ? [
-      { x: 420, y: 300 }, { x: 1140, y: 255 }, { x: 465, y: 760 },
-      { x: 1215, y: 740 }, { x: 820, y: 500 }
+      { x: 390, y: 285 }, { x: 800, y: 285 }, { x: 1300, y: 285 },
+      { x: 250, y: 810 }, { x: 1350, y: 810 }
     ] : [
       { x: 420, y: 300 }, { x: 1140, y: 255 }, { x: 465, y: 760 },
       { x: 1215, y: 740 }, { x: 820, y: 500 }
@@ -487,6 +546,8 @@
         ? [{ x: 200, y: 155 }, { x: 780, y: 590 }, { x: 1300, y: 760 }, { x: 1430, y: 900 }]
       : index === 8
         ? [{ x: 200, y: 155 }, { x: 700, y: 290 }, { x: 1170, y: 290 }, { x: 650, y: 610 }, { x: 940, y: 860 }]
+      : index === 9
+        ? [{ x: 220, y: 290 }, { x: 640, y: 285 }, { x: 960, y: 285 }, { x: 300, y: 650 }, { x: 800, y: 680 }, { x: 1320, y: 650 }]
       : [{ x: 200, y: 155 }, { x: 690, y: 180 }, { x: 1340, y: 340 }, { x: 265, y: 630 }, { x: 940, y: 820 }, { x: 1390, y: 860 }];
     const batterySpots = index === 0
       ? [{ x: 155, y: 165 }, { x: 620, y: 550 }, { x: 810, y: 220 }]
@@ -506,6 +567,8 @@
           ? [{ x: 490, y: 295 }, { x: 925, y: 610 }, { x: 1195, y: 425 }, { x: 1450, y: 830 }]
         : index === 8
           ? [{ x: 430, y: 270 }, { x: 940, y: 310 }, { x: 1440, y: 300 }, { x: 520, y: 820 }, { x: 1450, y: 820 }]
+        : index === 9
+          ? [{ x: 180, y: 245 }, { x: 650, y: 275 }, { x: 950, y: 275 }, { x: 1190, y: 245 }, { x: 400, y: 640 }, { x: 1200, y: 640 }, { x: 780, y: 940 }]
         : [{ x: 285, y: 360 }, { x: 875, y: 290 }, { x: 1080, y: 595 }, { x: 585, y: 850 }, { x: 1450, y: 575 }, { x: 520, y: 910 }, { x: 1510, y: 250 }];
     const addItem = (type, spot, bob, hidden = false) => game.items.push({ ...spot, type, bob, hidden });
     if (index !== 2) kitSpots.slice(0, Math.min(kitSpots.length, level.tutorial ? 1 : level.generators + 1)).forEach((spot, i) => addItem("kit", spot, i));
@@ -519,17 +582,17 @@
         .forEach((spot, i) => addItem("stormBattery", spot, i));
     }
     const energySpots = [{ x: 1500, y: 120 }, { x: 80, y: 890 }, { x: 1080, y: 870 }, { x: 570, y: 520 }];
-    if (index === 1 || (index >= 3 && index !== 6 && index !== 8)) addItem("energy", energySpots[index % energySpots.length], 0);
+    if (index === 1 || (index >= 3 && index !== 6 && index !== 8 && index !== 9)) addItem("energy", energySpots[index % energySpots.length], 0);
     if (index === 2) {
       addItem("fuse", { x: 535, y: 225 }, 0);
       addItem("energy", { x: 185, y: 240 }, 0);
       addItem("energy", { x: 1450, y: 300 }, 1);
-    } else if (index >= 3 && index !== 4 && index !== 5 && index !== 6 && index !== 7 && index !== 8) {
+    } else if (index >= 3 && index !== 4 && index !== 5 && index !== 6 && index !== 7 && index !== 8 && index !== 9) {
       addItem("keycard", { x: 1090, y: 680 }, 0);
       addItem("energy", { x: 1430, y: 570 }, 0);
     }
-    if (index >= 3 && index !== 6 && index % 2 === 1) addItem("energy", energySpots[(index + 2) % energySpots.length], 1, true);
-    if (index >= 4) addItem("supplies", index === 4 ? { x: 720, y: 190 } : index === 5 ? { x: 1450, y: 800 } : index === 7 ? { x: 650, y: 785 } : index === 8 ? { x: 950, y: 565 } : { x: 450 + (index * 97) % 700, y: 150 + (index * 113) % 700 }, 0);
+    if (index >= 3 && index !== 6 && index !== 9 && index % 2 === 1) addItem("energy", energySpots[(index + 2) % energySpots.length], 1, true);
+    if (index >= 4 && index !== 9) addItem("supplies", index === 4 ? { x: 720, y: 190 } : index === 5 ? { x: 1450, y: 800 } : index === 7 ? { x: 650, y: 785 } : index === 8 ? { x: 950, y: 565 } : { x: 450 + (index * 97) % 700, y: 150 + (index * 113) % 700 }, 0);
     if (index === 7) addItem("supplies", { x: 910, y: 660 }, 1);
     if (index === 8) {
       addItem("energy", { x: 420, y: 585 }, 0);
@@ -537,8 +600,15 @@
       addItem("energy", { x: 1470, y: 820 }, 2, true);
       addItem("supplies", { x: 1440, y: 820 }, 1);
     }
+    if (index === 9) {
+      addItem("energy", { x: 165, y: 835 }, 0);
+      addItem("energy", { x: 1430, y: 835 }, 1);
+      addItem("energy", { x: 800, y: 930 }, 2, true);
+      addItem("supplies", { x: 245, y: 650 }, 0);
+      addItem("supplies", { x: 1340, y: 650 }, 1);
+    }
     if (index === 3) addItem("supplies", { x: 1450, y: 570 }, 0);
-    if (index >= 3 && index !== 6) {
+    if (index >= 3 && index !== 6 && index !== 9) {
       addItem("energy", { x: 1390, y: 820 }, 1);
       if (index >= 4) addItem("supplies", { x: 1460, y: 820 }, 1);
     }
@@ -615,6 +685,8 @@
         attack: 0, state: "patrol", searchUntil: 0, retreatUntil: 0, stuck: 0,
         sizeScale: .62, kind: "wisp"
       });
+    } else if (index === 9) {
+      game.finalEntity.state = "dormant";
     } else if (index === 4) {
       const routes = [
         { spawn: { x: 420, y: 255 }, patrol: [{ x: 340, y: 250 }, { x: 465, y: 260 }, { x: 470, y: 100 }] },
@@ -665,6 +737,9 @@
     } else if (index === 8) {
       updateCoreObjective();
       showToast("CORE BRIEFING · Repair stations 01 → 04 in order. Powered sections open security gates. Collect 2 energy cells; the control-room clue is NODE 03 → 01 → 04 → 02.");
+    } else if (index === 9) {
+      updateFinalObjective();
+      showToast("FINAL BRIEFING · Link terminals 01 → 03, collect two cells, restore five stations, then follow both routing clues. The entity telegraphs strikes and retreats from reactor light.");
     } else {
       updateObjective(index === 2 ? electricObjectives[0] : level.objective);
       showToast(`${level.zone} · ${level.description}`);
@@ -874,6 +949,37 @@
       { x: 935, y: 475, w: 70, h: 32, type: "console" },
       { x: 590, y: 850, w: 76, h: 30, type: "rack" },
       { x: 1380, y: 430, w: 72, h: 32, type: "console" }
+    ];
+  }
+  function makeFinalRestorationWalls() {
+    return [
+      { x: 0, y: 0, w: 1600, h: 24 }, { x: 0, y: 0, w: 24, h: 1000 },
+      { x: 1576, y: 0, w: 24, h: 1000 }, { x: 0, y: 976, w: 1600, h: 24 },
+      { x: 520, y: 24, w: 24, h: 336 }, { x: 1080, y: 24, w: 24, h: 336 },
+      { x: 24, y: 360, w: 226, h: 24 }, { x: 370, y: 360, w: 150, h: 24 },
+      { x: 544, y: 360, w: 216, h: 24 }, { x: 880, y: 360, w: 200, h: 24 },
+      { x: 1104, y: 360, w: 126, h: 24 }, { x: 1350, y: 360, w: 226, h: 24 },
+      { x: 520, y: 384, w: 24, h: 46 }, { x: 520, y: 570, w: 24, h: 118 },
+      { x: 1080, y: 384, w: 24, h: 46 }, { x: 1080, y: 570, w: 24, h: 118 },
+      { x: 24, y: 688, w: 226, h: 24 }, { x: 370, y: 688, w: 350, h: 24 },
+      { x: 880, y: 688, w: 224, h: 24 }, { x: 1230, y: 688, w: 346, h: 24 },
+      { x: 520, y: 712, w: 24, h: 264 }, { x: 1080, y: 712, w: 24, h: 264 }
+    ];
+  }
+  function makeFinalRestorationObstacles() {
+    return [
+      { x: 92, y: 258, w: 72, h: 46 }, { x: 392, y: 650, w: 74, h: 48 },
+      { x: 615, y: 420, w: 66, h: 52 }, { x: 922, y: 420, w: 66, h: 52 },
+      { x: 1130, y: 650, w: 78, h: 48 }, { x: 1422, y: 258, w: 72, h: 46 }
+    ];
+  }
+  function makeFinalRestorationFurniture() {
+    return [
+      { x: 220, y: 245, w: 62, h: 30, type: "console" },
+      { x: 700, y: 250, w: 64, h: 30, type: "console" },
+      { x: 1195, y: 245, w: 64, h: 30, type: "console" },
+      { x: 120, y: 640, w: 74, h: 34, type: "rack" },
+      { x: 1400, y: 640, w: 74, h: 34, type: "rack" }
     ];
   }
   function makeEmergencyModeFurniture() {
@@ -1568,6 +1674,322 @@
       }
     }
   }
+  function updateFinalObjective() {
+    if (game.levelIndex !== 9) return;
+    if (game.finalTerminalCount < 3) {
+      game.finalStep = game.finalTerminalCount;
+      updateObjective(`Activate Reactor Terminal ${String(game.finalTerminalCount + 1).padStart(2, "0")} · ${game.finalTerminalCount}/3 linked`);
+    } else if (game.restored < game.generators.length) {
+      game.finalStep = 3;
+      updateObjective(`Repair power connection ${String(game.restored + 1).padStart(2, "0")} · ${game.restored}/5 restored`);
+    } else if (game.inventory.energyCells < 2) {
+      game.finalStep = 3;
+      updateObjective(`Collect essential energy cells · ${game.inventory.energyCells}/2 secured`);
+    } else if (!game.finalRoutingArmed) {
+      game.finalStep = 4;
+      updateObjective("Access Reactor Control to begin the two-stage power route");
+    } else if (!game.finalRoutingComplete) {
+      const stage = game.finalNodeSequenceIndex;
+      const sequence = game.finalNodeSequences[stage];
+      game.finalStep = 4 + stage + (game.finalNodeStep > 0 ? 1 : 0);
+      updateObjective(`Routing stage ${stage + 1}/2 · ${sequence.map((id) => String(id + 1).padStart(2, "0")).join(" → ")}`);
+    } else {
+      const active = game.finalStabilizers.filter((stabilizer) => stabilizer.active).length;
+      game.finalStep = 6 + active;
+      updateObjective(active < 4
+        ? `Activate reactor stabilizer ${String(active + 1).padStart(2, "0")} · ${active}/4 secured`
+        : "All stabilizers online · return to Reactor Control for final activation");
+    }
+  }
+  function syncFinalDoors() {
+    for (const door of game.doors) {
+      if (!door.requiresTerminals || game.finalTerminalCount < door.requiresTerminals || !door.locked) continue;
+      door.locked = false;
+      invalidateNavigation();
+      burst(door.x + door.w / 2, door.y + door.h / 2, "#79ecff", 22);
+      activateAudioHook(620 + door.requiresTerminals * 60, .18, "triangle");
+      showToast(`${door.label} OPEN · terminal link ${door.requiresTerminals} authenticated`);
+    }
+  }
+  function updateFinalRestoration(dt) {
+    if (game.levelIndex !== 9) return;
+    game.finalTerminals.forEach((terminal) => { terminal.pulse += dt * 2.4; });
+    game.finalStabilizers.forEach((stabilizer) => { stabilizer.pulse += dt * 2.1; });
+    game.finalNodes.forEach((node) => { node.pulse += dt * 2.8; });
+    game.finalControl.pulse += dt * 1.7;
+    syncFinalDoors();
+
+    if (game.finalTerminalCount > 0 && !game.finalBossWarningShown) {
+      game.finalBossWarningShown = true;
+      game.finalEntity.active = true;
+      game.finalEntity.state = "patrol";
+      game.finalEntity.phase = .3;
+      game.disturbance = { x: game.finalTerminals[0].x, y: game.finalTerminals[0].y, radius: 520, until: game.time + 4 };
+      burst(game.finalEntity.x, game.finalEntity.y, "#a785ff", 26);
+      showToast("ENTITY DETECTED · Its warning ring flashes before each strike · reactor lights repel it");
+      activateAudioHook(130, .32, "sine");
+    }
+
+    game.finalPowerReady = game.finalTerminalCount === 3 &&
+      game.restored === game.generators.length && game.inventory.energyCells >= 2;
+    const activeStabilizers = game.finalStabilizers.filter((stabilizer) => stabilizer.active).length;
+    game.finalStability = clamp(
+      18 + game.finalTerminalCount * 4 + game.restored * 7 +
+      Math.min(2, game.inventory.energyCells) * 4 +
+      (game.finalRoutingComplete ? 18 : 0) + activeStabilizers * 7 +
+      game.finalRestorationProgress * 25,
+      0, 100
+    );
+    if (game.finalRestoring) {
+      game.finalRestorationProgress = Math.min(1, game.finalRestorationProgress + dt / 7.5);
+      game.stationPower = game.finalRestorationProgress;
+      game.finalStability = approach(game.finalStability, 100, dt * 16);
+      if (Math.random() < dt * 18) {
+        const angle = Math.random() * Math.PI * 2;
+        const radius = 70 + Math.random() * 175;
+        burst(800 + Math.cos(angle) * radius, 870 + Math.sin(angle) * radius, Math.random() < .5 ? "#68e9ff" : "#ffd375", 2);
+      }
+      if (game.finalRestorationProgress >= 1) {
+        game.finalStability = 100;
+        game.finalStep = 11;
+        finishLevel(true);
+        return;
+      }
+    } else updateFinalEntity(dt);
+  }
+  function updateFinalEntity(dt) {
+    const entity = game.finalEntity;
+    if (!entity || !entity.active || entity.contained || game.finalRestoring) return;
+    entity.phase += dt * (1.3 + game.darkness / 90);
+    entity.attackCooldown = Math.max(0, entity.attackCooldown - dt);
+    const distanceToPlayer = distance(entity, game.player);
+    const safe = isSafeLight(game.player);
+    const intensity = clamp(game.darkness / 100 + (100 - game.finalStability) / 180, 0, 1.35);
+    const detectionRange = 155 + intensity * 110 + (game.player.lightOn && game.battery > 0 ? 22 : 0);
+    const visible = distanceToPlayer < detectionRange && hasClearEnemySight(entity, game.player);
+    const shelter = game.emergencyZones.find((zone) =>
+      distance(game.player, zone) < zone.radius * .72 &&
+      distance(entity, zone) < zone.radius * 1.45);
+
+    if (shelter || safe && distanceToPlayer < 330) {
+      const source = shelter || game.emergencyZones.reduce((nearest, zone) =>
+        distance(game.player, zone) < distance(game.player, nearest) ? zone : nearest, game.emergencyZones[0]);
+      const angle = Math.atan2(entity.y - source.y, entity.x - source.x) || entity.phase;
+      entity.target = {
+        x: clamp(source.x + Math.cos(angle) * (source.radius + 100), 42, game.world.width - 42),
+        y: clamp(source.y + Math.sin(angle) * (source.radius + 100), 42, game.world.height - 42)
+      };
+      entity.state = "retreat";
+      entity.retreatUntil = Math.max(entity.retreatUntil, game.time + 1.8);
+    } else if (visible && !safe) {
+      entity.state = "chase";
+      entity.lastSeen = { x: game.player.x, y: game.player.y };
+      entity.searchUntil = game.time + 2.6;
+    } else if (entity.state === "chase") {
+      entity.state = "search";
+      entity.searchUntil = game.time + 2.2;
+    } else if (entity.state === "search" && game.time >= entity.searchUntil) {
+      entity.state = "patrol";
+      entity.path = null;
+    } else if (entity.state === "retreat" && game.time >= entity.retreatUntil) {
+      entity.state = "search";
+      entity.searchUntil = game.time + 1.3;
+      entity.path = null;
+    }
+
+    if (entity.attackPhase === "warning") {
+      entity.attackTimer -= dt;
+      if (entity.attackTimer <= 0) {
+        const attackDistance = distance(entity, game.player);
+        if (attackDistance < 78 && !isSafeLight(game.player) && game.damageRecovery <= 0) {
+          game.health = Math.max(0, game.health - 12);
+          game.damageRecovery = 1.9;
+          const angle = Math.atan2(game.player.y - entity.y, game.player.x - entity.x);
+          game.player.vx = Math.cos(angle) * 165;
+          game.player.vy = Math.sin(angle) * 165;
+          burst(game.player.x, game.player.y, "#ca83ff", 14);
+          if (settings.shake) game.shake = 5;
+          activateAudioHook(155, .2, "square");
+          showToast("VOID PULSE · Recovery active · reach a reactor light");
+          if (game.health <= 0) {
+            finishLevel(false);
+            return;
+          }
+        } else {
+          burst(entity.x, entity.y, "#c8a4ff", 18);
+        }
+        entity.attackPhase = "recovery";
+        entity.attackTimer = .72;
+        entity.attackCooldown = 5.2;
+      }
+    } else if (entity.attackPhase === "recovery") {
+      entity.attackTimer -= dt;
+      if (entity.attackTimer <= 0) entity.attackPhase = "idle";
+    } else if (entity.attackCooldown <= 0 && !safe && visible && distanceToPlayer < 220) {
+      entity.attackPhase = "warning";
+      entity.attackTimer = 1.6;
+      game.enemyWarningCooldown = game.time + .6;
+      showToast("VOID PULSE CHARGING · Warning ring expanding · sprint into a lit zone");
+      activateAudioHook(115, .24, "sine");
+    }
+
+    if (entity.attackPhase !== "warning") {
+      let target;
+      if (entity.state === "chase") target = game.player;
+      else if (entity.state === "search") target = entity.lastSeen || entity.patrol[entity.patrolIndex];
+      else if (entity.state === "retreat") target = entity.target || entity.patrol[entity.patrolIndex];
+      else {
+        target = entity.patrol[entity.patrolIndex];
+        if (distance(entity, target) < 20) {
+          entity.patrolIndex = (entity.patrolIndex + 1) % entity.patrol.length;
+          entity.path = null;
+          target = entity.patrol[entity.patrolIndex];
+        }
+      }
+      moveEnemy(entity, target, entity.speed * (.78 + intensity * .3) *
+        (entity.state === "retreat" ? 1.22 : entity.state === "patrol" ? .75 : 1), dt);
+    }
+    game.enemyWarning = Math.min(game.enemyWarning, distance(entity, game.player));
+  }
+  function interactWithFinalRestoration() {
+    if (game.finalRestoring) {
+      showToast("REACTOR IGNITION IN PROGRESS · Stabilization sequence cannot be interrupted");
+      return true;
+    }
+    const door = game.doors.find((item) => item.locked && item.requiresTerminals &&
+      distance(game.player, { x: item.x + item.w / 2, y: item.y + item.h / 2 }) < 82);
+    if (door) {
+      showToast(`${door.label} LOCKED · link Reactor Terminal ${String(door.requiresTerminals).padStart(2, "0")} first`);
+      return true;
+    }
+    const terminal = game.finalTerminals.find((item) => distance(game.player, item) < 70);
+    if (terminal) {
+      if (terminal.active) {
+        showToast(`${terminal.label} LINK STABLE`);
+        return true;
+      }
+      if (terminal.id !== game.finalTerminalCount) {
+        showToast(`SEQUENCE INTERLOCK · activate Reactor Terminal ${String(game.finalTerminalCount + 1).padStart(2, "0")} first`);
+        return true;
+      }
+      terminal.active = true;
+      game.finalTerminalCount++;
+      game.score += 220;
+      if (!game.emergencyZones.some((zone) => distance(zone, terminal) < 55)) {
+        game.emergencyZones.push({ x: terminal.x, y: terminal.y, radius: 92 });
+      }
+      burst(terminal.x, terminal.y, "#69e8ff", 28);
+      activateAudioHook(680 + terminal.id * 70, .2, "triangle");
+      syncFinalDoors();
+      updateFinalObjective();
+      showToast(`${terminal.label} CONNECTED · ${game.finalTerminalCount}/3 links · local reactor light established`);
+      updateHud();
+      return true;
+    }
+    const node = game.finalNodes.find((item) => distance(game.player, item) < 50);
+    if (node) {
+      if (!game.finalRoutingArmed || game.finalRoutingComplete) {
+        showToast(game.finalPowerReady
+          ? "ROUTING NODES STANDBY · Activate Reactor Control to begin the posted sequence"
+          : "ROUTING INTERLOCKED · Link all three terminals, repair five stations, and collect two cells");
+        return true;
+      }
+      const stage = game.finalNodeSequenceIndex;
+      const sequence = game.finalNodeSequences[stage];
+      const expected = sequence[game.finalNodeStep];
+      if (node.id !== expected) {
+        game.finalConnections = game.finalConnections.filter((connection) => connection.stage !== stage);
+        game.finalNodeStep = 0;
+        activateAudioHook(165, .16, "square");
+        burst(node.x, node.y, "#ff6d8d", 12);
+        updateFinalObjective();
+        showToast(`ROUTING FAULT · STAGE ${stage + 1} RESET · ${sequence.map((id) => String(id + 1).padStart(2, "0")).join(" → ")}`);
+      } else {
+        const previous = game.finalNodeStep > 0 ? sequence[game.finalNodeStep - 1] : null;
+        if (previous !== null) game.finalConnections.push({ from: previous, to: node.id, stage });
+        game.finalNodeStep++;
+        game.score += 95;
+        burst(node.x, node.y, node.color, 16);
+        activateAudioHook(520 + game.finalNodeStep * 70, .12, "triangle");
+        if (game.finalNodeStep >= sequence.length) {
+          game.finalNodeStep = 0;
+          if (stage === 0) {
+            game.finalNodeSequenceIndex = 1;
+            showToast("ROUTE STAGE 01 LOCKED · Stage 02 clue: 03 → 01 → 04 → 02");
+          } else {
+            game.finalRoutingComplete = true;
+            game.stationPowerTarget = 1;
+            showToast("BOTH ROUTING STAGES STABLE · Four reactor stabilizers are now accessible");
+          }
+        } else {
+          showToast(`NODE ${String(node.id + 1).padStart(2, "0")} LINKED · ${game.finalNodeStep}/${sequence.length} in stage ${stage + 1}`);
+        }
+        updateFinalObjective();
+      }
+      updateHud();
+      return true;
+    }
+    const stabilizer = game.finalStabilizers.find((item) => distance(game.player, item) < 58);
+    if (stabilizer) {
+      if (!game.finalRoutingComplete) {
+        showToast("STABILIZER INTERLOCKED · Complete both reactor-routing stages first");
+        return true;
+      }
+      if (stabilizer.active) {
+        showToast(`${stabilizer.label} ONLINE · safe light active`);
+        return true;
+      }
+      stabilizer.active = true;
+      stabilizer.activeUntil = Infinity;
+      if (!game.emergencyZones.some((zone) => distance(zone, stabilizer) < 55)) {
+        game.emergencyZones.push({ x: stabilizer.x, y: stabilizer.y, radius: 128 });
+      }
+      game.score += 180;
+      game.finalStability = Math.min(100, game.finalStability + 12);
+      burst(stabilizer.x, stabilizer.y, "#70eaff", 26);
+      activateAudioHook(740 + stabilizer.id * 55, .22, "triangle");
+      updateFinalObjective();
+      showToast(`${stabilizer.label} ONLINE · permanent safe light established`);
+      updateHud();
+      return true;
+    }
+    if (game.finalControl && distance(game.player, game.finalControl) < 78) {
+      if (!game.finalPowerReady) {
+        showToast(`CONTROL INTERLOCKED · ${game.finalTerminalCount}/3 terminals · ${game.restored}/5 stations · ${Math.min(2, game.inventory.energyCells)}/2 cells`);
+      } else if (!game.finalRoutingArmed) {
+        game.finalRoutingArmed = true;
+        game.finalNodeSequenceIndex = 0;
+        game.finalNodeStep = 0;
+        updateFinalObjective();
+        burst(game.finalControl.x, game.finalControl.y, "#8f85ff", 28);
+        activateAudioHook(760, .24, "triangle");
+        showToast("ROUTE CLUE · STAGE 01: 02 → 04 → 01 · STAGE 02: 03 → 01 → 04 → 02");
+      } else if (!game.finalRoutingComplete) {
+        const stage = game.finalNodeSequenceIndex;
+        showToast(`REACTOR ROUTING · STAGE ${stage + 1}: ${game.finalNodeSequences[stage].map((id) => String(id + 1).padStart(2, "0")).join(" → ")}`);
+      } else if (game.finalStabilizers.some((item) => !item.active)) {
+        showToast(`STABILIZATION ${game.finalStabilizers.filter((item) => item.active).length}/4 · Activate each lit perimeter stabilizer`);
+      } else if (!game.finalRestoring) {
+        game.finalRestoring = true;
+        game.finalStep = 11;
+        game.finalEntity.contained = true;
+        game.finalEntity.active = false;
+        game.finalEntity.state = "contained";
+        game.stationPowerTarget = 1;
+        game.emergencyZones.push({ x: 800, y: 870, radius: 340 });
+        game.score += 500;
+        game.shake = settings.shake ? 7 : 0;
+        burst(game.finalControl.x, game.finalControl.y, "#ffe08a", 48);
+        burst(800, 870, "#6ce9ff", 72);
+        activateAudioHook(940, .48, "triangle");
+        showToast("FINAL IGNITION · Stabilizing reactor core · illumination spreading through the station");
+        updateObjective("FINAL RESTORATION · The reactor is stabilizing");
+      }
+      updateHud();
+      return true;
+    }
+    return false;
+  }
   function updateGame(dt) {
     if (game.state !== "playing") return;
     const level = LEVELS[game.levelIndex];
@@ -1605,7 +2027,9 @@
     if (game.state !== "playing") return;
     if (level.tutorial && game.tutorialStep === 0 && game.tutorialMoved > 85) setTutorialStep(1);
 
-    game.darkness = (game.levelIndex === 5 && game.emergencyStabilized) || (game.levelIndex === 6 && game.undergroundPowerOnline) || (game.levelIndex === 7 && game.stormStabilized) || (game.levelIndex === 8 && game.coreStabilized)
+    game.darkness = game.levelIndex === 9 && game.finalRestoring
+      ? approach(game.darkness, 12, dt * 22)
+      : (game.levelIndex === 5 && game.emergencyStabilized) || (game.levelIndex === 6 && game.undergroundPowerOnline) || (game.levelIndex === 7 && game.stormStabilized) || (game.levelIndex === 8 && game.coreStabilized)
       ? approach(game.darkness, 18, dt * 22)
       : level.tutorial
       ? clamp(12 + game.time * 0.025, 12, 30)
@@ -1644,6 +2068,8 @@
       }
     }
     updateEnemies(dt);
+    updateFinalRestoration(dt);
+    if (game.state !== "playing") return;
     updateParticles(dt);
     game.generators.forEach((generator) => { generator.pulse += dt * 2.4; });
     game.camera.x = canvas.width >= game.world.width ? (game.world.width - canvas.width) / 2 : clamp(game.player.x - canvas.width / 2, 0, game.world.width - canvas.width);
@@ -1692,7 +2118,7 @@
   }
   function isSafeLight(point) {
     return game.emergencyZones.some((zone) => distance(point, zone) < zone.radius * .72) ||
-      ((game.levelIndex === 3 || game.levelIndex === 5 || game.levelIndex === 8) && game.securityLights.some((light) =>
+      ((game.levelIndex === 3 || game.levelIndex === 5 || game.levelIndex === 8 || game.levelIndex === 9) && game.securityLights.some((light) =>
         light.activeUntil > game.time && distance(point, light) < light.radius * .72));
   }
   function hasClearEnemySight(enemy, target) {
@@ -1988,6 +2414,7 @@
     if (game.levelIndex === 5 && interactWithEmergencyMode()) return;
     if (game.levelIndex === 7 && interactWithLightningStorm()) return;
     if (game.levelIndex === 8 && interactWithLastPowerSource()) return;
+    if (game.levelIndex === 9 && interactWithFinalRestoration()) return;
     const door = game.doors.find((candidate) => candidate.locked && distance(game.player, { x: candidate.x + candidate.w / 2, y: candidate.y + candidate.h / 2 }) < 82);
     if (door) {
       if (game.levelIndex === 6 && door.id === "core" && game.inventory.keycards < 2) {
@@ -2025,6 +2452,16 @@
     if (game.levelIndex === 4 && interactWithFloodedStation()) return;
     const generator = game.generators.find((g) => !g.repaired && distance(game.player, g) < GENERATOR_INTERACT_RADIUS);
     if (!generator) { showToast("No nearby item or generator to interact with."); return; }
+    if (game.levelIndex === 9) {
+      if (game.finalTerminalCount < 3) {
+        showToast(`GENERATOR INTERLOCKED · Connect all three reactor terminals (${game.finalTerminalCount}/3)`);
+        return;
+      }
+      if (game.inventory.energyCells < 2) {
+        showToast(`POWER CELL REQUIRED · Secure two energy cells (${game.inventory.energyCells}/2) before repairs`);
+        return;
+      }
+    }
     if (game.levelIndex === 4) {
       const basin = game.waterZones.find((zone) => zone.stage === (generator.id === 0 ? 0 : 1));
       if (!basin || basin.level > .58) {
@@ -2581,6 +3018,11 @@
     else if (item.type === "energy") {
       game.inventory.energyCells++;
       if (game.levelIndex === 8) updateCoreObjective();
+      if (game.levelIndex === 9) {
+        game.finalPowerReady = game.finalTerminalCount === 3 &&
+          game.restored === game.generators.length && game.inventory.energyCells >= 2;
+        updateFinalObjective();
+      }
     }
     else if (item.type === "keycard") {
       game.inventory.keycards++;
@@ -2976,6 +3418,21 @@
       updateHud();
       return;
     }
+    if (game.levelIndex === 9) {
+      game.stationPowerTarget = game.restored / game.generators.length;
+      if (!game.emergencyZones.some((zone) => distance(zone, generator) < 70)) {
+        game.emergencyZones.push({ x: generator.x, y: generator.y, radius: 96 });
+      }
+      game.finalPowerReady = game.finalTerminalCount === 3 &&
+        game.restored === game.generators.length && game.inventory.energyCells >= 2;
+      game.finalStability = Math.min(100, game.finalStability + 7);
+      burst(generator.x, generator.y, "#72eaff", 34);
+      activateAudioHook(760 + generator.id * 45, .22, "triangle");
+      updateFinalObjective();
+      showToast(`POWER CONNECTION ${String(game.restored).padStart(2, "0")}/05 RESTORED · ${game.generators.length - game.restored} remain`);
+      updateHud();
+      return;
+    }
     if (game.restored >= game.generators.length) finishLevel(true);
     else {
       const level = LEVELS[game.levelIndex];
@@ -3011,6 +3468,8 @@
                   ? "Lightning storm stabilized · mission complete"
                 : game.levelIndex === 8
                   ? "Central reactor stabilized · final mission entrance reached"
+                  : game.levelIndex === 9
+                    ? "POWER RESTORED · the station is alive again"
           : `${game.generators.length}/${game.generators.length} generators restored · mission complete`);
       if (game.exit) burst(game.exit.x, game.exit.y, "#ffe17b", 48);
     } else {
@@ -3022,8 +3481,13 @@
     $("result-eyebrow").textContent = won ? "MISSION COMPLETE" : "SHIFT TERMINATED";
     $("result-title").innerHTML = won
       ? game.levelIndex === 0 ? "RESEARCH <span>RESTORED</span>"
-        : game.levelIndex === 8 ? "CORE <span>RESTORED</span>" : "SECTOR <span>SECURED</span>"
+        : game.levelIndex === 8 ? "CORE <span>RESTORED</span>"
+          : game.levelIndex === 9 ? "POWER <span>RESTORED!</span>" : "SECTOR <span>SECURED</span>"
       : "GAME <span>OVER</span>";
+    $("result-card").classList.toggle("final-victory", won && game.levelIndex === 9);
+    $("result-eyebrow").textContent = won && game.levelIndex === 9
+      ? "THE STATION IS ALIVE"
+      : won ? "MISSION COMPLETE" : "SHIFT TERMINATED";
     $("result-message").textContent = won
       ? game.levelIndex === 0
         ? `You brought the research station back online and reached the exit in ${formatTime(game.time)}.`
@@ -3041,6 +3505,8 @@
             ? `You protected and restored all three grid sections, solved the storm-control sequence, and escaped in ${formatTime(game.time)}.`
           : game.levelIndex === 8
             ? `You restored all four power sections, routed the network, stabilized the reactor, and reached the final entrance in ${formatTime(game.time)}.`
+          : game.levelIndex === 9
+            ? `You linked all three terminals, restored five power connections, stabilized the core, and brought the station back to life in ${formatTime(game.time)}.`
         : `${LEVELS[game.levelIndex].name} restored · ${game.generators.length}/${game.generators.length} objectives complete in ${formatTime(game.time)}.`
       : "The shadows caught up. Regroup, collect supplies, and try the sector again.";
     $("result-score").textContent = formattedScore(game.score);
@@ -3055,14 +3521,45 @@
       saved.unlocked = Math.max(saved.unlocked, Math.min(9, game.levelIndex + 1));
       saved.completed = Math.max(saved.completed, game.levelIndex + 1);
       saved.best = Math.max(saved.best, game.score);
+      saved.levelScores[game.levelIndex] = Math.max(saved.levelScores[game.levelIndex], game.score);
+      saved.levelStars[game.levelIndex] = Math.max(saved.levelStars[game.levelIndex], game.bonusSummary.stars);
+      saved.levelBonusItems[game.levelIndex] = Math.max(saved.levelBonusItems[game.levelIndex], game.inventory.energyCells);
       saveProgress();
-      next.textContent = game.levelIndex === 9 ? "PLAY FINAL SECTOR AGAIN →" : "NEXT SECTOR →";
+      next.textContent = game.levelIndex === 9 ? "PLAY AGAIN →" : "NEXT SECTOR →";
       next.dataset.action = game.levelIndex === 9 ? "restart" : "next";
     } else {
       next.textContent = "TRY AGAIN →";
       next.dataset.action = "restart";
     }
+    $("result-restart").hidden = won && game.levelIndex === 9;
+    $("result-level-select").hidden = !(won && game.levelIndex === 9);
+    renderFinalVictorySummary();
     buildLevelButtons();
+  }
+  function renderFinalVictorySummary() {
+    const visible = game.state === "won" && game.levelIndex === 9;
+    $("final-victory-summary").hidden = !visible;
+    if (!visible) return;
+    const completed = Math.min(LEVELS.length, saved.completed);
+    const totalScore = saved.levelScores.slice(0, completed).reduce((sum, score) => sum + score, 0);
+    const totalStars = saved.levelStars.slice(0, completed).reduce((sum, stars) => sum + stars, 0);
+    const totalGenerators = LEVELS.slice(0, completed).reduce((sum, level) => sum + level.generators, 0);
+    const bonusItems = saved.levelBonusItems.slice(0, completed).reduce((sum, count) => sum + count, 0);
+    $("victory-level-total").textContent = `${completed}/10`;
+    $("victory-score-total").textContent = formattedScore(totalScore);
+    $("victory-star-total").textContent = `${totalStars}/30`;
+    $("victory-generator-total").textContent = String(totalGenerators);
+    $("victory-bonus-total").textContent = String(bonusItems);
+    const badges = $("victory-levels");
+    badges.replaceChildren();
+    LEVELS.forEach((level, index) => {
+      const badge = document.createElement("span");
+      badge.className = `victory-level${index < completed ? " complete" : ""}`;
+      badge.setAttribute("aria-label", `Level ${index + 1}: ${level.name}${index < completed ? ", complete" : ""}`);
+      badge.title = `${String(index + 1).padStart(2, "0")} · ${level.name}`;
+      badge.textContent = String(index + 1).padStart(2, "0");
+      badges.appendChild(badge);
+    });
   }
   function updateHud() {
     const level = LEVELS[game.levelIndex];
@@ -3086,39 +3583,48 @@
     const emergencyLevel = game.levelIndex === 5;
     const stormLevel = game.levelIndex === 7;
     const coreLevel = game.levelIndex === 8;
-    $("emergency-meter").hidden = !emergencyLevel && !stormLevel && !coreLevel;
-    $("emergency-meter").classList.toggle("critical", emergencyLevel && game.emergencyPower <= 25 || coreLevel && game.coreStability <= 25);
+    const finalLevel = game.levelIndex === 9;
+    $("emergency-meter").hidden = !emergencyLevel && !stormLevel && !coreLevel && !finalLevel;
+    $("emergency-meter").classList.toggle("critical", emergencyLevel && game.emergencyPower <= 25 || coreLevel && game.coreStability <= 25 || finalLevel && game.finalStability <= 25);
     $("emergency-meter").classList.toggle("storm-mode", stormLevel);
     $("emergency-meter").classList.toggle("core-mode", coreLevel);
+    $("emergency-meter").classList.toggle("final-mode", finalLevel);
     document.querySelector(".meter-group").classList.toggle("emergency-mode", emergencyLevel);
     document.querySelector(".meter-group").classList.toggle("storm-mode", stormLevel);
     document.querySelector(".meter-group").classList.toggle("core-mode", coreLevel);
+    document.querySelector(".meter-group").classList.toggle("final-mode", finalLevel);
     const powerValue = stormLevel ? Math.round(game.stormIntensity * 100)
-      : coreLevel ? Math.ceil(game.coreStability) : Math.ceil(game.emergencyPower);
+      : coreLevel ? Math.ceil(game.coreStability)
+        : finalLevel ? Math.ceil(game.finalStability) : Math.ceil(game.emergencyPower);
     const powerLabel = stormLevel
       ? `STORM · CELLS ${game.stormBatteryPacks}/2`
       : coreLevel ? `CORE STABILITY · ${game.restored}/4`
-        : "EMERGENCY POWER";
+        : finalLevel ? `REACTOR STABILITY · ${game.finalStabilizers.filter((item) => item.active).length}/4`
+          : "EMERGENCY POWER";
     if ($("emergency-label").textContent !== powerLabel) $("emergency-label").textContent = powerLabel;
     $("emergency-value").textContent = `${powerValue}%`;
     $("emergency-bar").style.width = `${powerValue}%`;
     $("emergency-value").setAttribute("aria-label", stormLevel
       ? `Storm intensity ${powerValue} percent; ${game.stormBatteryPacks} backup cells collected`
       : coreLevel ? `Core stability ${powerValue} percent; ${game.restored} of 4 power sections restored`
-        : `Emergency power ${powerValue} percent`);
+        : finalLevel ? `Reactor stability ${powerValue} percent; ${game.finalStabilizers.filter((item) => item.active).length} of 4 stabilizers online`
+          : `Emergency power ${powerValue} percent`);
     const enemyDistance = Number.isFinite(game.enemyWarning) ? game.enemyWarning : 999;
-    const threat = game.enemies.length
+    const finalThreat = finalLevel && game.finalEntity && game.finalEntity.active && !game.finalEntity.contained;
+    const threat = game.enemies.length || finalThreat
       ? clamp(Math.round(game.darkness * .52 + game.levelIndex * 4 + Math.max(0, 260 - enemyDistance) * .12), 0, 100)
       : Math.floor(game.darkness * .15);
     $("threat-value").textContent = threat < 28 ? "LOW" : threat < 62 ? "ELEVATED" : "HIGH";
-    $("enemy-warning").classList.toggle("visible", (game.levelIndex === 3 || game.levelIndex === 4 || game.levelIndex === 5 || game.levelIndex === 6 || game.levelIndex === 7 || game.levelIndex === 8) && game.state === "playing" && enemyDistance < 270);
-    $("enemy-warning").classList.toggle("critical", enemyDistance < 120 && !game.player.hidden);
+    $("enemy-warning").classList.toggle("visible", (game.levelIndex === 3 || game.levelIndex === 4 || game.levelIndex === 5 || game.levelIndex === 6 || game.levelIndex === 7 || game.levelIndex === 8 || finalThreat) && game.state === "playing" && enemyDistance < 270);
+    $("enemy-warning").classList.toggle("critical", enemyDistance < 120 && !game.player.hidden && !isSafeLight(game.player));
     $("enemy-warning").classList.toggle("hidden-safe", Boolean(game.player.hidden));
     $("enemy-warning").textContent = game.player.hidden
       ? "HIDDEN · STAY QUIET"
       : isSafeLight(game.player) ? "ILLUMINATED SAFE ZONE"
-        : enemyDistance < 120 ? "SHADOW CLOSE · MOVE OR HIDE"
-          : "SHADOW ACTIVITY NEARBY";
+        : finalThreat && enemyDistance < 120 ? "VOID ENTITY CLOSE · MOVE TO LIGHT"
+          : finalThreat ? "ENTITY TRACKING · WATCH THE WARNING RING"
+            : enemyDistance < 120 ? "SHADOW CLOSE · MOVE OR HIDE"
+              : "SHADOW ACTIVITY NEARBY";
     $("enemy-warning").setAttribute("aria-label", $("enemy-warning").textContent);
     $("health-meter").classList.toggle("recovering", game.damageRecovery > 0);
     $("kit-count").textContent = String(game.kits);
@@ -3162,10 +3668,12 @@
         ? Math.round(clamp(game.stormStep, 0, 8) / 8 * 100)
       : game.levelIndex === 8
         ? Math.round(clamp(game.coreStep, 0, 8) / 8 * 100)
+      : game.levelIndex === 9
+        ? Math.round(clamp(game.finalStep, 0, 11) / 11 * 100)
       : game.generators.length ? Math.round(game.restored / game.generators.length * 100) : 0;
     $("mission-progress-fill").style.width = `${objectiveProgress}%`;
     $("mission-progress").setAttribute("aria-valuenow", String(objectiveProgress));
-    $("mission-progress").setAttribute("aria-label", level.tutorial ? "Tutorial steps completed" : game.levelIndex === 2 ? "Electrical network objectives completed" : game.levelIndex === 4 ? "Flooded station objectives completed" : game.levelIndex === 5 ? "Emergency mode objectives completed" : game.levelIndex === 6 ? "Underground facility objectives completed" : game.levelIndex === 7 ? "Lightning storm objectives completed" : game.levelIndex === 8 ? "Central power restoration objectives completed" : "Generator objectives completed");
+    $("mission-progress").setAttribute("aria-label", level.tutorial ? "Tutorial steps completed" : game.levelIndex === 2 ? "Electrical network objectives completed" : game.levelIndex === 4 ? "Flooded station objectives completed" : game.levelIndex === 5 ? "Emergency mode objectives completed" : game.levelIndex === 6 ? "Underground facility objectives completed" : game.levelIndex === 7 ? "Lightning storm objectives completed" : game.levelIndex === 8 ? "Central power restoration objectives completed" : game.levelIndex === 9 ? "Final reactor restoration objectives completed" : "Generator objectives completed");
     $("mission-status").textContent = level.tutorial
       ? `${clamp(game.tutorialStep, 0, 7)}/7 STEPS · ${7 - clamp(game.tutorialStep, 0, 7)} LEFT`
       : game.levelIndex === 2
@@ -3180,6 +3688,8 @@
         ? `${clamp(game.stormStep, 0, 8)}/8 TASKS · ${8 - clamp(game.stormStep, 0, 8)} LEFT`
       : game.levelIndex === 8
         ? `${clamp(game.coreStep, 0, 8)}/8 TASKS · ${8 - clamp(game.coreStep, 0, 8)} LEFT`
+      : game.levelIndex === 9
+        ? `${clamp(game.finalStep, 0, 11)}/11 TASKS · ${11 - clamp(game.finalStep, 0, 11)} LEFT`
       : `${game.restored}/${game.generators.length} COMPLETE · ${game.generators.length - game.restored} LEFT`;
     const nearbyItem = game.state === "playing" && game.items.find((item) => distance(game.player, item) < 48 &&
       !(level.tutorial && item.type === "battery" && game.tutorialStep < 2));
@@ -3218,14 +3728,23 @@
       game.coreNodes.find((item) => distance(game.player, item) < 68);
     const nearbyCoreControl = game.state === "playing" && game.levelIndex === 8 &&
       game.coreControl && distance(game.player, game.coreControl) < 82;
+    const nearbyFinalTerminal = game.state === "playing" && game.levelIndex === 9 &&
+      game.finalTerminals.find((terminal) => distance(game.player, terminal) < 70);
+    const nearbyFinalNode = game.state === "playing" && game.levelIndex === 9 &&
+      game.finalNodes.find((node) => distance(game.player, node) < 50);
+    const nearbyFinalStabilizer = game.state === "playing" && game.levelIndex === 9 &&
+      game.finalStabilizers.find((stabilizer) => distance(game.player, stabilizer) < 58);
+    const nearbyFinalControl = game.state === "playing" && game.levelIndex === 9 &&
+      game.finalControl && distance(game.player, game.finalControl) < 78;
     const nearbyExit = game.state === "playing" && game.exit && game.exit.unlocked && distance(game.player, game.exit) < 55;
     const nearbySecurityLight = game.state === "playing" && game.levelIndex === 3 &&
       game.securityLights.find((light) => distance(game.player, light) < 70);
     const nearbyHidingSpot = game.state === "playing" && game.levelIndex === 3 && !game.player.hidden &&
       game.hidingSpots.find((spot) => distance(game.player, spot) < 52);
     const prompt = $("interaction-prompt");
-    prompt.classList.toggle("visible", Boolean(game.player.hidden || nearbyItem || nearbyDoor || nearbyGenerator || nearbyElectricalStation || nearbyElectricalSwitch || nearbyFloodPump || nearbyEmergencyPanel || nearbyEmergencySwitch || nearbyEmergencyDoor || nearbyUndergroundTerminal || nearbyUndergroundNode || nearbyUndergroundMovable || nearbyUndergroundSwitch || nearbyStormBreaker || nearbyStormPanel || nearbyCoreSwitch || nearbyCoreNode || nearbyCoreControl || nearbyExit || nearbySecurityLight || nearbyHidingSpot));
+    prompt.classList.toggle("visible", Boolean(game.player.hidden || nearbyItem || nearbyDoor || nearbyGenerator || nearbyElectricalStation || nearbyElectricalSwitch || nearbyFloodPump || nearbyEmergencyPanel || nearbyEmergencySwitch || nearbyEmergencyDoor || nearbyUndergroundTerminal || nearbyUndergroundNode || nearbyUndergroundMovable || nearbyUndergroundSwitch || nearbyStormBreaker || nearbyStormPanel || nearbyCoreSwitch || nearbyCoreNode || nearbyCoreControl || nearbyFinalTerminal || nearbyFinalNode || nearbyFinalStabilizer || nearbyFinalControl || nearbyExit || nearbySecurityLight || nearbyHidingSpot));
     if (nearbyItem) $("interaction-label").textContent = `COLLECT ${nearbyItem.type === "kit" ? "REPAIR KIT" : nearbyItem.type === "energy" ? "ENERGY CELL" : nearbyItem.type === "keycard" ? "KEYCARD" : nearbyItem.type === "fuse" ? "SPARE FUSE" : nearbyItem.type === "stormBattery" ? "STORM-RESISTANT CELL" : nearbyItem.type === "supplies" ? "EMERGENCY SUPPLIES" : "BATTERY PACK"}`;
+    else if (nearbyDoor && nearbyDoor.requiresTerminals) $("interaction-label").textContent = `${nearbyDoor.label} · TERMINAL ${String(nearbyDoor.requiresTerminals).padStart(2, "0")} REQUIRED`;
     else if (nearbyDoor && nearbyDoor.coreSections) $("interaction-label").textContent = `${nearbyDoor.label} · ${nearbyDoor.coreSections} SECTIONS REQUIRED`;
     else if (nearbyDoor && nearbyDoor.requiresCoreStabilized) $("interaction-label").textContent = `${nearbyDoor.label} · SOURCE UNSTABLE`;
     else if (nearbyDoor) $("interaction-label").textContent = `USE KEYCARD · ${nearbyDoor.label || "VAULT DOOR"}`;
@@ -3258,6 +3777,20 @@
       : game.coreRoutingComplete ? "STABILIZE REMAINING ENERGY SOURCE"
         : game.coreRoutingArmed ? "NETWORK ROUTE · IN PROGRESS"
           : "ACCESS CENTRAL CONTROL";
+    else if (nearbyFinalTerminal) $("interaction-label").textContent = nearbyFinalTerminal.active
+      ? `${nearbyFinalTerminal.label} · LINKED`
+      : `ACTIVATE ${nearbyFinalTerminal.label}`;
+    else if (nearbyFinalNode) $("interaction-label").textContent = `CONNECT ${nearbyFinalNode.label}`;
+    else if (nearbyFinalStabilizer) $("interaction-label").textContent = nearbyFinalStabilizer.active
+      ? `${nearbyFinalStabilizer.label} · ONLINE`
+      : `ACTIVATE ${nearbyFinalStabilizer.label}`;
+    else if (nearbyFinalControl) $("interaction-label").textContent = game.finalRestoring
+      ? "FINAL IGNITION · IN PROGRESS"
+      : game.finalStabilizers.every((stabilizer) => stabilizer.active) && game.finalRoutingComplete
+        ? "ACTIVATE FINAL REACTOR RESTORATION"
+        : game.finalRoutingComplete ? "REACTOR CONTROL · STABILIZERS REQUIRED"
+          : game.finalRoutingArmed ? "REACTOR CONTROL · ROUTING IN PROGRESS"
+            : "ACCESS REACTOR CONTROL";
     else if (nearbyElectricalSwitch) $("interaction-label").textContent = nearbyElectricalSwitch.final
       ? `${nearbyElectricalSwitch.on ? "DEACTIVATE" : "ACTIVATE"} MAIN CONTROL SWITCH`
       : `TOGGLE ${nearbyElectricalSwitch.label}`;
@@ -3291,6 +3824,8 @@
     $("inventory-door-status").textContent = game.levelIndex === 8
       ? game.coreStabilized ? "Central core stable · reactor bulkhead unlocked"
         : `${game.restored}/4 sections online · security gates respond to restored power`
+      : game.levelIndex === 9
+        ? `${game.finalTerminalCount}/3 terminal links · reactor bulkheads open in sequence`
       : game.doors.some((door) => door.locked)
         ? `${game.inventory.keycards} keycard${game.inventory.keycards === 1 ? "" : "s"} · find the secured vault door and press E`
         : game.doors.length ? "Vault unlocked" : "No restricted doors in this sector";
@@ -3342,11 +3877,13 @@
     drawLostUnderground();
     drawLightningStorm();
     drawLastPowerSource();
+    drawFinalRestoration();
     drawDoors();
     drawExit();
     drawItems();
     drawGenerators();
     drawEnemies();
+    drawFinalEntity();
     drawPlayer();
     drawParticles();
     ctx.restore();
@@ -4321,6 +4858,270 @@
     game.coreStabilized ? "#6be9c3" : "#8adfff");
     ctx.restore();
   }
+  function drawFinalRestoration() {
+    if (game.levelIndex !== 9) return;
+    ctx.save();
+    const power = game.finalRestorationProgress;
+    for (const room of [
+      { x: 30, y: 30, w: 480, h: 320, fill: "rgba(35,81,120,.16)", line: "rgba(98,180,224,.18)", label: "REACTOR INTAKE · TERMINAL 01", color: "#78dfff" },
+      { x: 555, y: 30, w: 510, h: 320, fill: "rgba(62,52,119,.15)", line: "rgba(160,139,255,.2)", label: "SYNCHRONIZER BAY · TERMINAL 02", color: "#c5a5ff" },
+      { x: 1115, y: 30, w: 450, h: 320, fill: "rgba(31,92,111,.15)", line: "rgba(94,216,223,.2)", label: "CONVERTER HALL · TERMINAL 03", color: "#74ede4" },
+      { x: 30, y: 390, w: 475, h: 280, fill: "rgba(47,64,115,.1)", line: "rgba(107,154,219,.14)", label: "WEST POWER CONNECTIONS", color: "#9bcaff" },
+      { x: 555, y: 390, w: 510, h: 280, fill: "rgba(87,54,112,.11)", line: "rgba(194,130,236,.16)", label: "CENTRAL DISTRIBUTION", color: "#cf9aff" },
+      { x: 1115, y: 390, w: 450, h: 280, fill: "rgba(37,85,110,.11)", line: "rgba(89,208,223,.16)", label: "EAST POWER CONNECTIONS", color: "#79e9ed" },
+      { x: 30, y: 720, w: 475, h: 245, fill: "rgba(33,76,112,.13)", line: "rgba(89,190,228,.16)", label: "CAPACITOR VAULT", color: "#7edcff" },
+      { x: 555, y: 720, w: 510, h: 245, fill: "rgba(69,52,127,.15)", line: "rgba(155,132,255,.22)", label: "FINAL REACTOR CHAMBER", color: "#c3a6ff" },
+      { x: 1115, y: 720, w: 450, h: 245, fill: "rgba(45,74,122,.13)", line: "rgba(95,197,239,.18)", label: "POWER CORE SERVICE VAULT", color: "#79e8f4" }
+    ]) {
+      ctx.fillStyle = room.fill;
+      ctx.fillRect(room.x, room.y, room.w, room.h);
+      ctx.strokeStyle = room.line;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(room.x + 7, room.y + 7, room.w - 14, room.h - 14);
+      drawStationLabel(room.x + room.w / 2, room.y + 23, room.label, room.color);
+    }
+
+    for (const wall of game.walls) {
+      const gradient = ctx.createLinearGradient(wall.x, wall.y, wall.x, wall.y + wall.h);
+      gradient.addColorStop(0, "#39405c");
+      gradient.addColorStop(.45, "#242b46");
+      gradient.addColorStop(1, "#131a31");
+      ctx.fillStyle = "rgba(0,0,0,.4)";
+      ctx.fillRect(wall.x + 5, wall.y + 6, wall.w, wall.h);
+      ctx.fillStyle = gradient;
+      ctx.fillRect(wall.x, wall.y, wall.w, wall.h);
+      ctx.strokeStyle = "rgba(118,197,231,.42)";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(wall.x + 1, wall.y + 1, Math.max(0, wall.w - 2), Math.max(0, wall.h - 2));
+      if (wall.w > 140) {
+        for (let x = wall.x + 18; x < wall.x + wall.w - 12; x += 38) {
+          ctx.fillStyle = "rgba(107,219,241,.3)";
+          ctx.fillRect(x, wall.y + 5, 17, 3);
+          ctx.fillStyle = "rgba(197,206,237,.4)";
+          ctx.beginPath(); ctx.arc(x + 24, wall.y + wall.h / 2, 1.5, 0, Math.PI * 2); ctx.fill();
+        }
+      }
+    }
+
+    const paths = [
+      [[300, 170], [390, 285], [390, 360], [390, 500], [520, 500], [800, 500], [800, 740]],
+      [[800, 170], [800, 285], [800, 360], [800, 500], [800, 740]],
+      [[1300, 170], [1300, 285], [1300, 360], [1300, 500], [1080, 500], [800, 500], [800, 740]],
+      [[250, 810], [250, 688], [300, 650], [390, 500]],
+      [[1350, 810], [1350, 688], [1300, 650], [1300, 500]],
+      [[800, 870], [800, 740]]
+    ];
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
+    paths.forEach((points, index) => {
+      const powered = index < 5 && game.generators[index] && game.generators[index].repaired;
+      const illuminated = powered || power > 0;
+      ctx.beginPath();
+      points.forEach(([x, y], pointIndex) => pointIndex ? ctx.lineTo(x, y) : ctx.moveTo(x, y));
+      ctx.strokeStyle = illuminated ? "rgba(86,222,255,.24)" : "rgba(98,116,158,.18)";
+      ctx.lineWidth = index === 5 ? 20 : 12;
+      ctx.shadowColor = illuminated ? "#5ee7ff" : "transparent";
+      ctx.shadowBlur = illuminated ? 18 + power * 14 : 0;
+      ctx.stroke();
+      ctx.strokeStyle = illuminated ? (index % 2 ? "#68e9ff" : "#b497ff") : "#5c6885";
+      ctx.lineWidth = illuminated ? 3 + power * 2 : 2;
+      ctx.setLineDash(illuminated ? [11, 9] : [5, 12]);
+      ctx.lineDashOffset = -game.time * (illuminated ? 24 + power * 24 : 5);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    });
+    ctx.shadowBlur = 0;
+
+    const coreX = 800, coreY = 870;
+    const coreRadius = 56 + power * 20;
+    const coreGlow = ctx.createRadialGradient(coreX, coreY, 2, coreX, coreY, 210 + power * 80);
+    coreGlow.addColorStop(0, `rgba(98,229,255,${.18 + power * .24})`);
+    coreGlow.addColorStop(.3, `rgba(148,116,255,${.1 + power * .12})`);
+    coreGlow.addColorStop(1, "rgba(95,131,255,0)");
+    ctx.fillStyle = coreGlow;
+    ctx.fillRect(coreX - 300, coreY - 300, 600, 600);
+    ctx.save();
+    ctx.translate(coreX, coreY);
+    ctx.rotate(game.time * (.12 + power * .36));
+    ctx.strokeStyle = power > 0 ? "#70eaff" : "#726ab1";
+    ctx.globalAlpha = .58 + power * .35;
+    ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.ellipse(0, 0, coreRadius + 37, coreRadius * .53, .42, 0, Math.PI * 2); ctx.stroke();
+    ctx.rotate(-game.time * (.38 + power * .3));
+    ctx.strokeStyle = "#bf9aff";
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.ellipse(0, 0, coreRadius + 20, coreRadius * .77, -.5, 0, Math.PI * 2); ctx.stroke();
+    const orb = ctx.createRadialGradient(-12, -16, 2, 0, 0, coreRadius);
+    orb.addColorStop(0, "#ffffff");
+    orb.addColorStop(.14, power > 0 ? "#8ef8ff" : "#9c87ff");
+    orb.addColorStop(.55, power > 0 ? "#397be1" : "#34346e");
+    orb.addColorStop(1, "rgba(34,35,91,.08)");
+    ctx.fillStyle = orb;
+    ctx.shadowColor = "#6feaff"; ctx.shadowBlur = 34 + power * 30;
+    ctx.beginPath(); ctx.arc(0, 0, coreRadius, 0, Math.PI * 2); ctx.fill();
+    ctx.shadowBlur = 0;
+    for (let i = 0; i < 6; i++) {
+      const angle = game.time * (1.2 + i * .06) + i * Math.PI / 3;
+      ctx.fillStyle = i % 2 ? "#ffd889" : "#b9f7ff";
+      ctx.globalAlpha = .52 + Math.sin(game.time * 3 + i) * .28;
+      ctx.beginPath(); ctx.arc(Math.cos(angle) * (coreRadius + 25 + i % 3 * 8), Math.sin(angle) * (coreRadius + 25 + i % 3 * 8), 3 + i % 2, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    ctx.restore();
+    drawStationLabel(coreX, coreY + 92, game.finalRestoring ? "FINAL RESTORATION · POWER FLOWING" : `REACTOR CORE · ${Math.round(game.finalStability)}% STABILITY`, power > .3 ? "#96f5ff" : "#d0baff");
+
+    for (const terminal of game.finalTerminals) {
+      const color = terminal.active ? "#70f1db" : "#67cfff";
+      ctx.save();
+      ctx.translate(terminal.x, terminal.y);
+      ctx.fillStyle = "rgba(6,14,30,.96)";
+      roundedRect(-31, -34, 62, 68, 7); ctx.fill();
+      ctx.strokeStyle = color; ctx.lineWidth = 2;
+      ctx.shadowColor = color; ctx.shadowBlur = terminal.active ? 25 : 12;
+      roundedRect(-31, -34, 62, 68, 7); ctx.stroke();
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = "#192b4b"; roundedRect(-22, -24, 44, 27, 4); ctx.fill();
+      ctx.fillStyle = color; ctx.fillRect(-15, -16, 30, 3);
+      for (let i = 0; i < 3; i++) {
+        ctx.globalAlpha = terminal.active ? 1 : .35 + Math.abs(Math.sin(game.time * 2.5 + i)) * .45;
+        ctx.fillStyle = i === terminal.id ? "#ffd888" : color;
+        ctx.beginPath(); ctx.arc(-12 + i * 12, 14, 3, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+      ctx.restore();
+      drawStationLabel(terminal.x, terminal.y - 46, terminal.active ? `${terminal.label} · LINKED` : terminal.label, color);
+    }
+
+    for (const connection of game.finalConnections) {
+      const from = game.finalNodes[connection.from], to = game.finalNodes[connection.to];
+      ctx.strokeStyle = "rgba(105,244,221,.34)";
+      ctx.lineWidth = 10; ctx.shadowColor = "#64eedc"; ctx.shadowBlur = 16;
+      ctx.beginPath(); ctx.moveTo(from.x, from.y); ctx.lineTo(to.x, to.y); ctx.stroke();
+      ctx.strokeStyle = "#7fffe5"; ctx.lineWidth = 3;
+      ctx.setLineDash([8, 7]); ctx.lineDashOffset = -game.time * 25;
+      ctx.stroke(); ctx.setLineDash([]); ctx.shadowBlur = 0;
+    }
+    for (const node of game.finalNodes) {
+      const stage = game.finalNodeSequences[game.finalNodeSequenceIndex] || [];
+      const current = game.finalRoutingArmed && !game.finalRoutingComplete &&
+        node.id === stage[game.finalNodeStep];
+      const color = node.color;
+      ctx.save(); ctx.translate(node.x, node.y);
+      ctx.shadowColor = color; ctx.shadowBlur = current ? 24 : 11;
+      ctx.fillStyle = game.finalRoutingComplete ? color : "rgba(6,14,30,.96)";
+      ctx.strokeStyle = current ? "#fff2c3" : color;
+      ctx.lineWidth = current ? 3 : 2;
+      ctx.beginPath(); ctx.arc(0, 0, 15 + Math.sin(game.time * 4 + node.pulse) * (current ? 2 : 1), 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.shadowBlur = 0; ctx.fillStyle = game.finalRoutingComplete ? "#10172c" : "#eef6ff";
+      ctx.font = "bold 9px 'DM Mono', monospace"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillText(String(node.id + 1).padStart(2, "0"), 0, 1);
+      ctx.restore();
+    }
+    const sequenceLabels = ["STAGE 01 · 02 → 04 → 01", "STAGE 02 · 03 → 01 → 04 → 02"];
+    drawStationLabel(800, 820, game.finalRoutingComplete ? "POWER ROUTE · STABLE" : sequenceLabels[game.finalNodeSequenceIndex], game.finalRoutingComplete ? "#7af2d8" : "#dac8ff");
+
+    for (const stabilizer of game.finalStabilizers) {
+      const active = stabilizer.active;
+      const color = active ? "#75f3d9" : "#86a2ff";
+      const pulse = .68 + Math.sin(game.time * 3 + stabilizer.pulse) * .2;
+      ctx.save(); ctx.translate(stabilizer.x, stabilizer.y);
+      ctx.strokeStyle = `rgba(102,229,255,${active ? .68 : .16 + pulse * .12})`;
+      ctx.setLineDash([7, 8]); ctx.lineDashOffset = -game.time * 8;
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(0, 0, 34 + pulse * 3, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle = "rgba(6,14,30,.94)"; roundedRect(-22, -19, 44, 38, 6); ctx.fill();
+      ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.shadowColor = color; ctx.shadowBlur = active ? 23 : 8;
+      roundedRect(-22, -19, 44, 38, 6); ctx.stroke(); ctx.shadowBlur = 0;
+      ctx.fillStyle = active ? color : "#4f5c80"; roundedRect(-11, -7, 22, 14, 3); ctx.fill();
+      ctx.fillStyle = active ? "#f2ffff" : "#a8bad7";
+      ctx.beginPath(); ctx.arc(0, 0, 5 + pulse, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+      drawStationLabel(stabilizer.x, stabilizer.y + 34, active ? `${stabilizer.label} · ONLINE` : stabilizer.label, color);
+    }
+
+    const control = game.finalControl;
+    const controlColor = game.finalRestoring ? "#ffe39b" : game.finalRoutingComplete ? "#75f1db" : "#bf9cff";
+    ctx.fillStyle = "rgba(7,12,28,.96)";
+    roundedRect(control.x - 35, control.y - 27, 70, 54, 7); ctx.fill();
+    ctx.strokeStyle = controlColor; ctx.lineWidth = 2;
+    ctx.shadowColor = controlColor; ctx.shadowBlur = game.finalRoutingArmed || game.finalRestoring ? 23 : 10;
+    roundedRect(control.x - 35, control.y - 27, 70, 54, 7); ctx.stroke(); ctx.shadowBlur = 0;
+    ctx.fillStyle = "#26325c"; roundedRect(control.x - 25, control.y - 17, 50, 20, 3); ctx.fill();
+    ctx.fillStyle = controlColor; ctx.fillRect(control.x - 19, control.y - 11, 38, 3);
+    for (let i = 0; i < 4; i++) {
+      ctx.fillStyle = i < game.finalStabilizers.filter((item) => item.active).length ? "#76f3db" : "#77809f";
+      ctx.beginPath(); ctx.arc(control.x - 15 + i * 10, control.y + 12, 2.5, 0, Math.PI * 2); ctx.fill();
+    }
+    drawStationLabel(control.x, control.y - 40, "FINAL REACTOR CONTROL", controlColor);
+    drawStationLabel(control.x, control.y + 43, "STAGE 01 · 02 → 04 → 01", "#bceaff");
+    drawStationLabel(control.x, control.y + 57, "STAGE 02 · 03 → 01 → 04 → 02", "#d0b7ff");
+
+    if (power > 0) {
+      const opacity = Math.min(.25, power * .2);
+      ctx.fillStyle = `rgba(81,205,255,${opacity})`;
+      ctx.fillRect(0, 0, game.world.width, game.world.height);
+    }
+    drawStationLabel(800, 55, "CENTRAL REACTOR · FINAL POWER DIVISION", "#c5d5ff");
+    ctx.restore();
+  }
+  function drawFinalEntity() {
+    const entity = game.finalEntity;
+    if (game.levelIndex !== 9 || !entity) return;
+    const progress = game.finalRestorationProgress;
+    if (entity.contained) {
+      const alpha = Math.max(0, 1 - progress);
+      if (alpha <= 0) return;
+      ctx.save(); ctx.globalAlpha = alpha * .5; ctx.translate(entity.x, entity.y);
+      for (let i = 0; i < 7; i++) {
+        const angle = game.time * .4 + i * Math.PI * 2 / 7;
+        ctx.fillStyle = i % 2 ? "#8c76ff" : "#67e6ff";
+        ctx.shadowColor = ctx.fillStyle; ctx.shadowBlur = 18;
+        ctx.beginPath(); ctx.arc(Math.cos(angle) * (18 + progress * 60), Math.sin(angle) * (18 + progress * 60), 4 + (i % 3), 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.restore();
+      return;
+    }
+    const wobble = Math.sin(entity.phase * 2.1) * 5;
+    const color = entity.attackPhase === "warning" ? "#ff708d" : entity.state === "retreat" ? "#68eaff" : "#b58cff";
+    ctx.save(); ctx.translate(entity.x, entity.y);
+    ctx.globalAlpha = entity.active ? .84 : .28;
+    const aura = ctx.createRadialGradient(0, 0, 5, 0, 0, 66);
+    aura.addColorStop(0, "rgba(143,111,255,.2)");
+    aura.addColorStop(.5, "rgba(95,113,220,.1)");
+    aura.addColorStop(1, "rgba(64,79,157,0)");
+    ctx.fillStyle = aura; ctx.beginPath(); ctx.arc(0, 0, 66, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = color; ctx.shadowColor = color; ctx.shadowBlur = entity.active ? 22 : 9;
+    ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.ellipse(0, 2, 26 + wobble * .25, 35 + wobble, Math.sin(entity.phase) * .08, 0, Math.PI * 2); ctx.stroke();
+    ctx.fillStyle = "#080b1b"; ctx.beginPath(); ctx.ellipse(0, 2, 20, 30 + wobble, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "rgba(42,34,81,.88)";
+    ctx.beginPath(); ctx.moveTo(-17, 9); ctx.quadraticCurveTo(-31, 24 + wobble, -21, 43); ctx.quadraticCurveTo(-11, 29, -7, 19); ctx.closePath(); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(17, 9); ctx.quadraticCurveTo(31, 24 - wobble, 21, 43); ctx.quadraticCurveTo(11, 29, 7, 19); ctx.closePath(); ctx.fill();
+    for (let side = -1; side <= 1; side += 2) {
+      const curl = Math.sin(entity.phase * 2 + side) * 6;
+      ctx.strokeStyle = entity.state === "retreat" ? "rgba(99,228,255,.75)" : "rgba(176,143,255,.78)";
+      ctx.lineWidth = 3; ctx.lineCap = "round";
+      ctx.beginPath(); ctx.moveTo(side * 13, 16); ctx.bezierCurveTo(side * 34, 24 + curl, side * (18 + curl), 44, side * 8, 39 + curl); ctx.stroke();
+    }
+    ctx.fillStyle = entity.attackPhase === "warning" ? "#fff0a8" : "#72eaff";
+    ctx.shadowColor = color; ctx.shadowBlur = 14;
+    ctx.beginPath(); ctx.ellipse(-6, -7, 3.2, 2.2, -.15, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(6, -7, 3.2, 2.2, .15, 0, Math.PI * 2); ctx.fill();
+    ctx.shadowBlur = 0;
+    if (entity.attackPhase === "warning") {
+      const telegraph = clamp(1 - entity.attackTimer / 1.6, 0, 1);
+      ctx.strokeStyle = `rgba(255,111,139,${.45 + Math.sin(game.time * 14) * .25})`;
+      ctx.lineWidth = 3; ctx.setLineDash([9, 8]); ctx.lineDashOffset = -game.time * 18;
+      ctx.beginPath(); ctx.arc(0, 0, 48 + telegraph * 37, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle = "#ffd1d8"; ctx.font = "bold 9px 'DM Mono', monospace";
+      ctx.textAlign = "center"; ctx.fillText("VOID PULSE", 0, -53);
+    }
+    ctx.globalAlpha = .88;
+    ctx.strokeStyle = "rgba(225,216,255,.6)"; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.arc(0, -3, 30 + Math.sin(entity.phase * 2) * 2, Math.PI * 1.12, Math.PI * 1.88); ctx.stroke();
+    ctx.restore();
+    if (entity.active) drawStationLabel(entity.x, entity.y - 54, entity.state === "retreat" ? "ENTITY REPELLED BY LIGHT" : "THE REACTOR SHADE", color);
+  }
   function drawStormRain() {
     if (game.levelIndex !== 7) return;
     const camera = game.camera;
@@ -4852,14 +5653,16 @@
       ctx.save();
       ctx.translate(door.x, door.y);
       if (door.locked) {
-        ctx.shadowColor = "#ffd46e"; ctx.shadowBlur = 18;
+        const accessColor = game.levelIndex === 9 ? "#76dfff" : "#ffd46e";
+        ctx.shadowColor = accessColor; ctx.shadowBlur = 18;
         ctx.fillStyle = "#29263a"; ctx.fillRect(0, 0, door.w, door.h);
-        ctx.strokeStyle = "#ffd46e"; ctx.lineWidth = 2; ctx.strokeRect(1, 1, door.w - 2, door.h - 2);
-        ctx.shadowBlur = 0; ctx.fillStyle = "#ffd46e"; ctx.fillRect(6, 14, door.w - 12, 4);
+        ctx.strokeStyle = accessColor; ctx.lineWidth = 2; ctx.strokeRect(1, 1, door.w - 2, door.h - 2);
+        ctx.shadowBlur = 0; ctx.fillStyle = accessColor; ctx.fillRect(6, 14, door.w - 12, 4);
         ctx.fillStyle = "#fff0bc"; ctx.beginPath(); ctx.arc(door.w / 2, door.h / 2, 5, 0, Math.PI * 2); ctx.fill();
         const accessCode = game.levelIndex === 8
           ? door.requiresCoreStabilized ? "CORE" : `P${door.coreSections}`
-          : "ACCESS";
+          : game.levelIndex === 9 && door.requiresTerminals ? `T${door.requiresTerminals}`
+            : "ACCESS";
         ctx.fillStyle = "#a9b5ca"; ctx.font = door.w < 40 ? "7px monospace" : "8px monospace";
         ctx.textAlign = "center"; ctx.fillText(accessCode, door.w / 2, door.h - 12);
       } else {
@@ -4873,7 +5676,7 @@
     for (const g of game.generators) {
       const colors = ["#62bbf7", "#b794ff", "#64e0c3"];
       const style = g.style || 0;
-      const color = g.repaired ? game.levelIndex === 8 ? "#68e9ff" : "#ffd46e" : colors[style];
+      const color = g.repaired ? game.levelIndex === 8 || game.levelIndex === 9 ? "#68e9ff" : "#ffd46e" : colors[style];
       const pulse = 1 + Math.sin(g.pulse) * .1;
       ctx.save(); ctx.translate(g.x, g.y); ctx.scale(pulse, pulse);
       ctx.globalAlpha = g.repaired ? .16 : .12; ctx.fillStyle = color; ctx.beginPath(); ctx.arc(0, 0, 45, 0, Math.PI * 2); ctx.fill();
@@ -5003,6 +5806,8 @@
       ? clamp(.5 + game.darkness * .0032 + (game.stormOutageActive ? .14 : 0) - game.stormFlash * .42, .16, .86)
       : game.levelIndex === 8
         ? clamp(.5 + game.darkness * .0032 + (game.coreFailure && game.coreFailure.phase === "offline" ? .13 : 0) - (game.coreStabilized ? .22 : 0), .16, .86)
+        : game.levelIndex === 9
+          ? clamp(.55 + game.darkness * .0031 - game.finalRestorationProgress * .55, .13, .86)
         : .5 + game.darkness * .0032;
     lightCtx.fillStyle = `rgba(3, 6, 16, ${overlayDarkness})`;
     lightCtx.fillRect(0, 0, w, h);
@@ -5129,12 +5934,12 @@
       if (!generator.repaired || game.levelIndex === 7 && game.stormOutageActive ||
           game.levelIndex === 8 && coreRelay && !coreRelay.online) continue;
       const x = generator.x - c.x, y = generator.y - c.y;
-      const radius = (game.levelIndex === 8 ? 220 : 255) + Math.sin(generator.pulse) * 8;
+      const radius = (game.levelIndex === 8 || game.levelIndex === 9 ? 220 : 255) + Math.sin(generator.pulse) * 8;
       if (x < -radius || y < -radius || x > canvas.width + radius || y > canvas.height + radius) continue;
       const glow = ctx.createRadialGradient(x, y, 0, x, y, radius);
-      glow.addColorStop(0, game.levelIndex === 8 ? "rgba(91,229,255,.2)" : "rgba(255,213,112,.18)");
-      glow.addColorStop(.3, game.levelIndex === 8 ? "rgba(105,119,255,.12)" : "rgba(255,189,86,.105)");
-      glow.addColorStop(1, game.levelIndex === 8 ? "rgba(88,130,255,0)" : "rgba(255,169,68,0)");
+      glow.addColorStop(0, game.levelIndex === 8 || game.levelIndex === 9 ? "rgba(91,229,255,.2)" : "rgba(255,213,112,.18)");
+      glow.addColorStop(.3, game.levelIndex === 8 || game.levelIndex === 9 ? "rgba(105,119,255,.12)" : "rgba(255,189,86,.105)");
+      glow.addColorStop(1, game.levelIndex === 8 || game.levelIndex === 9 ? "rgba(88,130,255,0)" : "rgba(255,169,68,0)");
       ctx.fillStyle = glow; ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
     }
     if (game.levelIndex === 8) {
@@ -5168,6 +5973,23 @@
         ctx.fillStyle = glow;
         ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
       }
+    }
+    if (game.levelIndex === 9) {
+      for (const terminal of game.finalTerminals) {
+        const x = terminal.x - c.x, y = terminal.y - c.y, radius = terminal.active ? 145 : 80;
+        const glow = ctx.createRadialGradient(x, y, 0, x, y, radius);
+        glow.addColorStop(0, terminal.active ? "rgba(94,247,218,.26)" : "rgba(98,198,255,.15)");
+        glow.addColorStop(.42, "rgba(104,135,255,.08)");
+        glow.addColorStop(1, "rgba(75,151,255,0)");
+        ctx.fillStyle = glow; ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+      }
+      const x = 800 - c.x, y = 870 - c.y;
+      const radius = 175 + game.finalRestorationProgress * 240;
+      const coreGlow = ctx.createRadialGradient(x, y, 0, x, y, radius);
+      coreGlow.addColorStop(0, `rgba(94,229,255,${.18 + game.finalRestorationProgress * .24})`);
+      coreGlow.addColorStop(.4, `rgba(150,117,255,${.11 + game.finalRestorationProgress * .1})`);
+      coreGlow.addColorStop(1, "rgba(88,137,255,0)");
+      ctx.fillStyle = coreGlow; ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
     }
     if (game.levelIndex === 0) {
       for (const stationLight of game.stationLights) {
@@ -5234,9 +6056,9 @@
       const x = zone.x - c.x, y = zone.y - c.y, radius = zone.radius;
       if (x < -radius || y < -radius || x > canvas.width + radius || y > canvas.height + radius) continue;
       const glow = ctx.createRadialGradient(x, y, 2, x, y, radius);
-      glow.addColorStop(0, game.levelIndex === 4 ? "rgba(90,231,223,.3)" : game.levelIndex === 7 ? "rgba(91,231,237,.3)" : game.levelIndex === 8 ? "rgba(95,220,255,.3)" : "rgba(255,215,132,.3)");
-      glow.addColorStop(.38, game.levelIndex === 4 ? "rgba(66,186,202,.16)" : game.levelIndex === 7 ? "rgba(63,185,216,.16)" : game.levelIndex === 8 ? "rgba(131,105,227,.16)" : "rgba(255,184,90,.16)");
-      glow.addColorStop(1, game.levelIndex === 4 ? "rgba(47,165,184,0)" : game.levelIndex === 7 ? "rgba(63,185,216,0)" : game.levelIndex === 8 ? "rgba(80,140,242,0)" : "rgba(255,174,79,0)");
+      glow.addColorStop(0, game.levelIndex === 4 ? "rgba(90,231,223,.3)" : game.levelIndex === 7 ? "rgba(91,231,237,.3)" : game.levelIndex === 8 || game.levelIndex === 9 ? "rgba(95,220,255,.3)" : "rgba(255,215,132,.3)");
+      glow.addColorStop(.38, game.levelIndex === 4 ? "rgba(66,186,202,.16)" : game.levelIndex === 7 ? "rgba(63,185,216,.16)" : game.levelIndex === 8 || game.levelIndex === 9 ? "rgba(131,105,227,.16)" : "rgba(255,184,90,.16)");
+      glow.addColorStop(1, game.levelIndex === 4 ? "rgba(47,165,184,0)" : game.levelIndex === 7 ? "rgba(63,185,216,0)" : game.levelIndex === 8 || game.levelIndex === 9 ? "rgba(80,140,242,0)" : "rgba(255,174,79,0)");
       ctx.fillStyle = glow; ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
     }
     if (game.levelIndex === 4) {

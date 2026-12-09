@@ -64,6 +64,7 @@
           <div class="tutorial-note"><span>LEVEL 7 · LOST UNDERGROUND</span> Your minimap reveals nearby rooms as you explore. Activate both navigation terminals, collect two keycards, and follow the route to the core. Connect nodes in the posted order 3 → 1 → 4 → 2; a wrong connection resets the puzzle. Push the marked lab rack with <kbd>E</kbd> to uncover an optional cache.</div>
           <div class="tutorial-note"><span>LEVEL 8 · LIGHTNING STORM</span> Shelter markers are safe places to wait out the storm. Ground cables flash for 4 seconds before arcing; activate the matching breaker to protect that section. Restore each generator only after its breaker is on, collect at least two storm-resistant cells, then read the control-room clue and repeat VIOLET → CYAN → AMBER at the breakers. Return to the panel to stabilize the grid and unlock the exit.</div>
           <div class="tutorial-note"><span>LEVEL 9 · LAST POWER SOURCE</span> Restore the four stations in sequence; each one powers the next security gate. Collect two essential energy cells, then activate central control and connect NODE 03 → 01 → 04 → 02. Relays create temporary safe light; reach a blinking relay during its 8-second surge warning to prevent or recover a brownout. Stabilize the core at central control, then reach the east-side final entrance.</div>
+          <div class="tutorial-note"><span>LEVEL 10 · FINAL RESTORATION</span> Link Reactor Terminals 01 → 03 to open the bulkheads, collect two energy cells, and repair all five stations. Reactor Control displays both routing clues: Stage 01 is 02 → 04 → 01; Stage 02 is 03 → 01 → 04 → 02. Wrong links reset only the current stage. Activate all four stabilizers for permanent safe-light zones, then return to Reactor Control. The shadow entity telegraphs each void pulse before striking and retreats from lit areas.</div>
           <button class="button button-primary" data-action="play">UNDERSTOOD <span>→</span></button>
         </div>
       </div>
@@ -190,7 +191,7 @@
         </div>
       </div>
       <div class="screen modal-screen" id="result-screen">
-        <div class="modal-card result-card">
+        <div class="modal-card result-card" id="result-card">
           <div class="modal-symbol result-symbol" id="result-symbol">ϟ</div><div class="eyebrow" id="result-eyebrow">POWER RESTORED</div><h2 id="result-title">SECTOR <span>SECURED</span></h2>
           <p id="result-message">The lights are back on. One step closer to restoring the station.</p>
           <div class="star-rating" id="result-stars" aria-label="0 out of 3 stars">☆☆☆</div>
@@ -201,8 +202,20 @@
             <span>EXPLORATION <b id="result-exploration-bonus">+000000</b></span>
             <span>SURVIVAL <b id="result-survival-bonus">+000000</b></span>
           </div>
+          <section class="final-victory-summary" id="final-victory-summary" aria-label="Campaign victory summary" hidden>
+            <div class="victory-stats">
+              <div><small>LEVELS COMPLETE</small><b id="victory-level-total">0/10</b></div>
+              <div><small>CAREER SCORE</small><b id="victory-score-total">000000</b></div>
+              <div><small>STARS EARNED</small><b id="victory-star-total">0/30</b></div>
+              <div><small>GENERATORS REPAIRED</small><b id="victory-generator-total">0</b></div>
+              <div><small>BONUS CELLS FOUND</small><b id="victory-bonus-total">0</b></div>
+            </div>
+            <div class="victory-levels-label">THE FULL RESTORATION · ALL TEN SECTORS</div>
+            <div class="victory-levels" id="victory-levels" aria-label="Completed levels"></div>
+          </section>
           <button class="button button-primary" id="result-primary" data-action="next">NEXT SECTOR <span>→</span></button>
-          <button class="button button-quiet" data-action="restart">PLAY AGAIN <span>↻</span></button>
+          <button class="button button-quiet" id="result-restart" data-action="restart">PLAY AGAIN <span>↻</span></button>
+          <button class="button button-quiet" id="result-level-select" data-action="levels" hidden>LEVEL SELECT <span>⌘</span></button>
           <button class="button button-quiet" data-action="menu">MAIN MENU <span>⌂</span></button>
         </div>
       </div>

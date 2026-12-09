@@ -15,6 +15,9 @@
   const PLAYER_SPEED = 205;
   const PLAYER_ACCELERATION = 1500;
   const PLAYER_DECELERATION = 1800;
+  const UNDERGROUND_MAP_CELL = 80;
+  const UNDERGROUND_MAP_COLUMNS = 20;
+  const UNDERGROUND_MAP_ROWS = 13;
   const LEVELS = [
     { name: "First Spark", zone: "RESEARCH WING", objective: "Repair the main generator and reach the exit", generators: 1, darknessRate: 0.12, enemies: 0, palette: ["#17263a", "#24364b", "#ffc85e"], tutorial: true, description: "A quiet first shift. Learn the basics and bring one generator online." },
     { name: "The Dark Corridor", zone: "NORTH PASSAGE", objective: "Restore 2 corridor generators", generators: 2, darknessRate: 0.16, enemies: 1, palette: ["#182535", "#263447", "#78c5ff"], description: "Long sightlines and your first shadow in the halls." },
@@ -22,7 +25,7 @@
     { name: "Shadows Awake", zone: "SECURITY RESEARCH WING", objective: "Explore the security wing and restore 3 generators", generators: 3, darknessRate: 0.22, enemies: 3, palette: ["#10182b", "#202944", "#75aaff"], description: "The security systems have detected movement in the dark." },
     { name: "The Flooded Station", zone: "FLOODED POWER STATION", objective: "Find the first water pump", generators: 3, darknessRate: 0.25, enemies: 2, palette: ["#0b2637", "#174456", "#45d9dc"], description: "Drain two flooded basins, isolate submerged panels, and restore the emergency grid." },
     { name: "Emergency Mode", zone: "EMERGENCY POWER FACILITY", objective: "Prime the emergency control sequence", generators: 1, darknessRate: 0.28, enemies: 3, palette: ["#241b28", "#3b2930", "#ff755e"], description: "Restore the emergency systems before the backup network collapses." },
-    { name: "Lost Underground", zone: "LOWER VAULT", objective: "Restore 4 vault generators", generators: 4, darknessRate: 0.36, enemies: 4, palette: ["#1d2140", "#30294f", "#a484ff"], description: "A maze of equipment bays with very little light." },
+    { name: "Lost Underground", zone: "UNDERGROUND RESEARCH FACILITY", objective: "Find the first navigation terminal", generators: 1, darknessRate: 0.3, enemies: 3, palette: ["#101b31", "#202944", "#59d9d4"], description: "Explore the collapsed tunnels, uncover the main generator route, and reconnect the underground grid." },
     { name: "Lightning Storm", zone: "EXTERNAL GRID", objective: "Restore 4 grid generators", generators: 4, darknessRate: 0.39, enemies: 5, palette: ["#192d45", "#2b3a5b", "#75e3ff"], description: "The storm keeps knocking out your bearings and drawing attention." },
     { name: "Last Power Source", zone: "CORE APPROACH", objective: "Restore 4 core generators", generators: 4, darknessRate: 0.42, enemies: 5, palette: ["#352335", "#4b304a", "#ffb15e"], description: "The last backup power is guarded by everything the dark has woken." },
     { name: "Final Restoration", zone: "POWER CORE", objective: "Restore all 5 core generators", generators: 5, darknessRate: 0.45, enemies: 6, palette: ["#29233f", "#443250", "#ffe17b"], description: "One final shift. Bring the entire station back to life." }
@@ -49,7 +52,7 @@
   const settings = readSettings();
   const game = {
     state: "menu", levelIndex: 0, player: null, generators: [], items: [], doors: [], enemies: [], particles: [],
-    world: WORLD, obstacles: [], walls: [], furniture: [], stationLights: [], corridorLights: [], emergencyZones: [], hazard: null, electricalStations: [], electricalSwitches: [], electricalHazards: [], electricalStep: 0, spareFuse: false, distributionOnline: false, securityLights: [], hidingSpots: [], distantShadows: [], escapeActive: false, escapeDeadline: 0, escapePressure: false, disturbance: null, damageRecovery: 0, enemyWarningCooldown: 0, enemyWarning: Infinity, lastFootstep: 0, navigation: null,     waterZones: [], waterPumps: [], waterCurrents: [], waterHazards: [], waterGates: [], waterStep: 0, emergencyPanels: [], emergencySwitches: [], emergencyDoors: [], emergencyMachines: [], emergencyConveyors: [], emergencyPower: 100, emergencyStep: 0, emergencyPanelStep: 0, emergencyEntered: false, emergencyStabilized: false, emergencyBlackout: false, decor: [], exit: null,
+    world: WORLD, obstacles: [], walls: [], furniture: [], stationLights: [], corridorLights: [], emergencyZones: [], hazard: null, electricalStations: [], electricalSwitches: [], electricalHazards: [], electricalStep: 0, spareFuse: false, distributionOnline: false, securityLights: [], hidingSpots: [], distantShadows: [], escapeActive: false, escapeDeadline: 0, escapePressure: false, disturbance: null, damageRecovery: 0, enemyWarningCooldown: 0, enemyWarning: Infinity, lastFootstep: 0, navigation: null, waterZones: [], waterPumps: [], waterCurrents: [], waterHazards: [], waterGates: [], waterStep: 0, emergencyPanels: [], emergencySwitches: [], emergencyDoors: [], emergencyMachines: [], emergencyConveyors: [], emergencyPower: 100, emergencyStep: 0, emergencyPanelStep: 0, emergencyEntered: false, emergencyStabilized: false, emergencyBlackout: false, undergroundTerminals: [], undergroundTerminalCount: 0, undergroundRouteRevealed: false, undergroundExplored: null, undergroundMapBlocked: null, undergroundNodes: [], undergroundPuzzleSequence: [2, 0, 3, 1], undergroundPuzzleStep: 0, undergroundRoutingComplete: false, undergroundMovables: [], undergroundKeycardsFound: 0, undergroundStep: 0, undergroundEntered: false, undergroundGeneratorRestored: false, undergroundPowerSwitch: null, undergroundPowerOnline: false, decor: [], exit: null,
     keys: Object.create(null), camera: { x: 0, y: 0 }, time: 0,
     flashlight: null, repair: null, darkness: 12, battery: 100, lowBatteryWarned: false, stationPower: 0, stationPowerTarget: 0,
     health: 100, lowHealthWarned: false, kits: 0, inventory: { batteries: 0, energyCells: 0, keycards: 0, supplies: 0 }, score: 0, restored: 0, bonusSummary: null, lastDamage: 0,
@@ -173,8 +176,34 @@
     game.emergencyEntered = false;
     game.emergencyStabilized = false;
     game.emergencyBlackout = false;
+    game.undergroundTerminals = index === 6 ? [
+      { x: 360, y: 160, label: "NAV TERMINAL 01", active: false, pulse: 0 },
+      { x: 800, y: 455, label: "NAV TERMINAL 02", active: false, pulse: 1.4 }
+    ] : [];
+    game.undergroundTerminalCount = 0;
+    game.undergroundRouteRevealed = false;
+    game.undergroundExplored = index === 6 ? new Uint8Array(UNDERGROUND_MAP_COLUMNS * UNDERGROUND_MAP_ROWS) : null;
+    game.undergroundMapBlocked = null;
+    game.undergroundNodes = index === 6 ? [
+      { id: 0, x: 650, y: 770, label: "NODE 1", color: "#53b9ff", active: false, pulse: 0 },
+      { id: 1, x: 740, y: 770, label: "NODE 2", color: "#65e4bd", active: false, pulse: 1.2 },
+      { id: 2, x: 830, y: 770, label: "NODE 3", color: "#b794ff", active: false, pulse: 2.4 },
+      { id: 3, x: 920, y: 770, label: "NODE 4", color: "#ffc95e", active: false, pulse: 3.6 }
+    ] : [];
+    game.undergroundPuzzleSequence = [2, 0, 3, 1];
+    game.undergroundPuzzleStep = 0;
+    game.undergroundRoutingComplete = false;
+    game.undergroundMovables = index === 6 ? [
+      { x: 324, y: 784, w: 52, h: 72, label: "PUSHABLE LAB RACK", moved: false, pulse: 0 }
+    ] : [];
+    game.undergroundKeycardsFound = 0;
+    game.undergroundStep = 0;
+    game.undergroundEntered = false;
+    game.undergroundGeneratorRestored = false;
+    game.undergroundPowerOnline = false;
+    game.undergroundPowerSwitch = index === 6 ? { x: 965, y: 875, active: false, pulse: 0 } : null;
     game.world = index === 0 ? { width: 960, height: 680 } : WORLD;
-    game.walls = index === 0 ? makeFirstSparkWalls() : index === 1 ? makeDarkCorridorWalls() : index === 2 ? makeElectricTroubleWalls() : index === 3 ? makeShadowsAwakeWalls() : index === 4 ? makeFloodedStationWalls() : index === 5 ? makeEmergencyModeWalls() : [];
+    game.walls = index === 0 ? makeFirstSparkWalls() : index === 1 ? makeDarkCorridorWalls() : index === 2 ? makeElectricTroubleWalls() : index === 3 ? makeShadowsAwakeWalls() : index === 4 ? makeFloodedStationWalls() : index === 5 ? makeEmergencyModeWalls() : index === 6 ? makeLostUndergroundWalls() : [];
     game.furniture = index === 0 ? makeFirstSparkFurniture() : index === 1 ? makeDarkCorridorFurniture() : index === 5 ? makeEmergencyModeFurniture() : [];
     game.stationLights = index === 0
       ? [{ x: 72, y: 48 }, { x: 500, y: 320 }, { x: 850, y: 50 }, { x: 875, y: 450 }]
@@ -202,6 +231,8 @@
           ? [{ x: 120, y: 145, radius: 98 }, { x: 1450, y: 155, radius: 95 }]
           : index === 5
             ? [{ x: 120, y: 130, radius: 92 }]
+            : index === 6
+              ? [{ x: 115, y: 145, radius: 105 }, { x: 800, y: 455, radius: 85 }]
         : [];
     game.securityLights = index === 3 ? [
       { x: 355, y: 112, label: "INTAKE EMERGENCY LIGHT", radius: 235, activeUntil: 0, cooldownUntil: 0 },
@@ -287,15 +318,22 @@
     game.tutorialStep = level.tutorial ? 0 : 4;
     game.tutorialFlashlightToggledOff = false;
     game.tutorialMoved = 0; game.levelStartScore = 0;
-    game.player = { x: index === 4 || index === 5 ? 110 : 105, y: index === 4 || index === 5 ? 145 : 120, vx: 0, vy: 0, facing: 0, lightOn: true, walk: 0, hidden: false };
+    game.player = { x: index === 4 || index === 5 || index === 6 ? 110 : 105, y: index === 4 || index === 5 || index === 6 ? 145 : 120, vx: 0, vy: 0, facing: 0, lightOn: true, walk: 0, hidden: false };
     game.flashlight = { x: game.player.x, y: game.player.y, facing: game.player.facing };
     game.generators = [];
     game.items = [];
     game.enemies = [];
     game.particles = [];
-    game.obstacles = index === 2 ? makeElectricTroubleObstacles() : index === 3 ? makeShadowsAwakeObstacles() : index === 4 ? makeFloodedStationObstacles() : index === 5 ? makeEmergencyModeObstacles() : index <= 1 ? [] : makeObstacles(index);
+    game.obstacles = index === 2 ? makeElectricTroubleObstacles() : index === 3 ? makeShadowsAwakeObstacles() : index === 4 ? makeFloodedStationObstacles() : index === 5 ? makeEmergencyModeObstacles() : index === 6 ? makeLostUndergroundObstacles() : index <= 1 ? [] : makeObstacles(index);
     game.decor = makeDecor(index);
-    game.doors = index === 3 || index >= 6 ? [{ x: 1300, y: 610, w: 30, h: 100, locked: true }] : [];
+    game.doors = index === 3
+      ? [{ x: 1300, y: 610, w: 30, h: 100, locked: true }]
+      : index === 6
+        ? [
+          { id: "core", x: 730, y: 640, w: 140, h: 34, locked: true, label: "CORE BULKHEAD" },
+          { id: "exit", x: 1080, y: 780, w: 24, h: 100, locked: true, label: "EAST TUNNEL BULKHEAD" }
+        ]
+        : index >= 7 ? [{ x: 1300, y: 610, w: 30, h: 100, locked: true }] : [];
     game.exit = index === 0
       ? { door: { x: 690, y: 110, w: 20, h: 70 }, x: 850, y: 130, unlocked: false }
       : index === 1
@@ -308,8 +346,10 @@
               ? { door: { x: 1450, y: 858, w: 126, h: 20 }, x: 1510, y: 920, unlocked: false }
             : index === 5
               ? { door: { x: 1450, y: 858, w: 126, h: 20 }, x: 1510, y: 920, unlocked: false }
+            : index === 6
+              ? { door: { x: 1420, y: 886, w: 130, h: 20 }, x: 1480, y: 925, unlocked: false }
           : null;
-    if (index >= 6) {
+    if (index >= 7) {
       game.obstacles.push(
         { x: 1300, y: 420, w: 300, h: 28 }, { x: 1300, y: 900, w: 300, h: 28 },
         { x: 1570, y: 420, w: 30, h: 508 }, { x: 1300, y: 420, w: 30, h: 185 },
@@ -322,7 +362,7 @@
       { x: 365, y: 230 }, { x: 815, y: 560 }, { x: 1360, y: 520 }
     ] : index === 4 ? [
       { x: 800, y: 490 }, { x: 500, y: 820 }, { x: 1120, y: 820 }
-    ] : index === 5 ? [{ x: 820, y: 820 }] : [
+    ] : index === 5 ? [{ x: 820, y: 820 }] : index === 6 ? [{ x: 800, y: 875 }] : [
       { x: 420, y: 300 }, { x: 1140, y: 255 }, { x: 465, y: 760 },
       { x: 1215, y: 740 }, { x: 820, y: 500 }
     ];
@@ -330,6 +370,7 @@
       game.generators.push({ ...spot, repaired: false, pulse: Math.random() * Math.PI * 2, id: generatorIndex, style: (index + generatorIndex) % 3 });
     });
     game.navigation = level.enemies ? buildNavigationMap() : null;
+    if (index === 6) game.undergroundMapBlocked = buildUndergroundBlockedMap();
     const kitSpots = index === 0 ? [{ x: 250, y: 220 }] : index === 1
       ? [{ x: 300, y: 120 }, { x: 920, y: 365 }, { x: 1260, y: 630 }]
       : index === 3
@@ -338,6 +379,8 @@
         ? [{ x: 250, y: 250 }, { x: 760, y: 480 }, { x: 1390, y: 560 }, { x: 650, y: 850 }]
       : index === 4
         ? [{ x: 520, y: 200 }, { x: 650, y: 560 }, { x: 350, y: 815 }, { x: 1320, y: 805 }]
+      : index === 6
+        ? [{ x: 250, y: 455 }, { x: 980, y: 565 }]
       : [{ x: 200, y: 155 }, { x: 690, y: 180 }, { x: 1340, y: 340 }, { x: 265, y: 630 }, { x: 940, y: 820 }, { x: 1390, y: 860 }];
     const batterySpots = index === 0
       ? [{ x: 155, y: 165 }, { x: 620, y: 550 }, { x: 810, y: 220 }]
@@ -351,30 +394,41 @@
             ? [{ x: 390, y: 200 }, { x: 460, y: 560 }, { x: 1240, y: 805 }, { x: 1450, y: 790 }]
         : index === 2
           ? [{ x: 330, y: 580 }, { x: 1110, y: 590 }, { x: 1450, y: 575 }]
+        : index === 6
+          ? [{ x: 265, y: 475 }, { x: 1210, y: 550 }, { x: 760, y: 700 }, { x: 1450, y: 835 }]
         : [{ x: 285, y: 360 }, { x: 875, y: 290 }, { x: 1080, y: 595 }, { x: 585, y: 850 }, { x: 1450, y: 575 }, { x: 520, y: 910 }, { x: 1510, y: 250 }];
     const addItem = (type, spot, bob, hidden = false) => game.items.push({ ...spot, type, bob, hidden });
     if (index !== 2) kitSpots.slice(0, Math.min(kitSpots.length, level.tutorial ? 1 : level.generators + 1)).forEach((spot, i) => addItem("kit", spot, i));
-    const batteryCount = level.tutorial ? 3 : Math.min(5, Math.max(3, level.generators));
+    const batteryCount = level.tutorial ? 3 : Math.min(index === 6 ? 4 : 5, Math.max(3, level.generators));
     for (let i = 0; i < batteryCount; i++) {
-      const spotIndex = index === 1 ? i : (i + index) % batterySpots.length;
+      const spotIndex = index === 1 || index === 6 ? i : (i + index) % batterySpots.length;
       addItem("battery", batterySpots[spotIndex], i);
     }
     const energySpots = [{ x: 1500, y: 120 }, { x: 80, y: 890 }, { x: 1080, y: 870 }, { x: 570, y: 520 }];
-    if (index === 1 || index >= 3) addItem("energy", energySpots[index % energySpots.length], 0);
+    if (index === 1 || (index >= 3 && index !== 6)) addItem("energy", energySpots[index % energySpots.length], 0);
     if (index === 2) {
       addItem("fuse", { x: 535, y: 225 }, 0);
       addItem("energy", { x: 185, y: 240 }, 0);
       addItem("energy", { x: 1450, y: 300 }, 1);
-    } else if (index >= 3 && index !== 4 && index !== 5) {
+    } else if (index >= 3 && index !== 4 && index !== 5 && index !== 6) {
       addItem("keycard", { x: 1090, y: 680 }, 0);
       addItem("energy", { x: 1430, y: 570 }, 0);
     }
-    if (index >= 3 && index % 2 === 1) addItem("energy", energySpots[(index + 2) % energySpots.length], 1, true);
+    if (index >= 3 && index !== 6 && index % 2 === 1) addItem("energy", energySpots[(index + 2) % energySpots.length], 1, true);
     if (index >= 4) addItem("supplies", index === 4 ? { x: 720, y: 190 } : index === 5 ? { x: 1450, y: 800 } : { x: 450 + (index * 97) % 700, y: 150 + (index * 113) % 700 }, 0);
     if (index === 3) addItem("supplies", { x: 1450, y: 570 }, 0);
-    if (index >= 3) {
+    if (index >= 3 && index !== 6) {
       addItem("energy", { x: 1390, y: 820 }, 1);
       if (index >= 4) addItem("supplies", { x: 1460, y: 820 }, 1);
+    }
+    if (index === 6) {
+      addItem("keycard", { x: 1350, y: 165 }, 0);
+      addItem("keycard", { x: 1450, y: 505 }, 1);
+      addItem("energy", { x: 440, y: 820 }, 0, true);
+      addItem("energy", { x: 1500, y: 590 }, 1, true);
+      addItem("energy", { x: 1460, y: 835 }, 2, true);
+      addItem("supplies", { x: 240, y: 550 }, 0);
+      addItem("supplies", { x: 1420, y: 760 }, 1);
     }
     if (index === 3) {
       const routes = [
@@ -395,6 +449,17 @@
       ];
       routes.forEach((route, i) => game.enemies.push({
         ...route.spawn, patrol: route.patrol, patrolIndex: 0, speed: 52 + i * 5,
+        vx: 0, vy: 0, phase: Math.random() * Math.PI * 2, attack: 0,
+        state: "patrol", searchUntil: 0, retreatUntil: 0, stuck: 0
+      }));
+    } else if (index === 6) {
+      const routes = [
+        { spawn: { x: 850, y: 390 }, patrol: [{ x: 710, y: 380 }, { x: 930, y: 410 }, { x: 820, y: 555 }] },
+        { spawn: { x: 1320, y: 405 }, patrol: [{ x: 1170, y: 380 }, { x: 1470, y: 405 }, { x: 1400, y: 565 }] },
+        { spawn: { x: 430, y: 520 }, patrol: [{ x: 160, y: 410 }, { x: 420, y: 555 }, { x: 250, y: 600 }] }
+      ];
+      routes.forEach((route, i) => game.enemies.push({
+        ...route.spawn, patrol: route.patrol, patrolIndex: 0, speed: 48 + i * 4,
         vx: 0, vy: 0, phase: Math.random() * Math.PI * 2, attack: 0,
         state: "patrol", searchUntil: 0, retreatUntil: 0, stuck: 0
       }));
@@ -424,6 +489,7 @@
         });
       }
     }
+    if (index === 6) markUndergroundExploration();
     showScreen("hud-screen");
     updateHud();
     if (level.tutorial) {
@@ -438,6 +504,9 @@
     } else if (index === 4) {
       updateObjective("Find the first water pump");
       showToast("FLOOD CONTROL BRIEFING · E activates pumps. Drain each deep basin before crossing or repairing its waterlogged generators; the shallows slow you and currents can push you.");
+    } else if (index === 6) {
+      updateObjective("Find the first navigation terminal");
+      showToast("UNDERGROUND BRIEFING · Explore to map nearby rooms. Activate both nav terminals to reveal the generator route. Collect two keycards for the bulkheads; route clue: NODE 3 → 1 → 4 → 2.");
     } else {
       updateObjective(index === 2 ? electricObjectives[0] : level.objective);
       showToast(`${level.zone} · ${level.description}`);
@@ -567,6 +636,35 @@
       { x: 165, y: 420, w: 96, h: 62 }, { x: 350, y: 500, w: 72, h: 84 },
       { x: 755, y: 370, w: 62, h: 52 }, { x: 1225, y: 385, w: 78, h: 54 },
       { x: 720, y: 760, w: 76, h: 55 }, { x: 1280, y: 760, w: 86, h: 58 }
+    ];
+  }
+  function makeLostUndergroundWalls() {
+    return [
+      { x: 0, y: 0, w: 1600, h: 24 }, { x: 0, y: 0, w: 24, h: 1000 },
+      { x: 1576, y: 0, w: 24, h: 1000 }, { x: 0, y: 976, w: 1600, h: 24 },
+      { x: 24, y: 300, w: 226, h: 24 }, { x: 340, y: 300, w: 410, h: 24 },
+      { x: 850, y: 300, w: 410, h: 24 }, { x: 1360, y: 300, w: 216, h: 24 },
+      { x: 24, y: 650, w: 196, h: 24 }, { x: 320, y: 650, w: 410, h: 24 },
+      { x: 870, y: 650, w: 410, h: 24 }, { x: 1380, y: 650, w: 196, h: 24 },
+      { x: 520, y: 24, w: 24, h: 91 }, { x: 520, y: 220, w: 24, h: 80 },
+      { x: 520, y: 324, w: 24, h: 71 }, { x: 520, y: 520, w: 24, h: 130 },
+      { x: 520, y: 674, w: 24, h: 302 },
+      { x: 1080, y: 24, w: 24, h: 81 }, { x: 1080, y: 220, w: 24, h: 80 },
+      { x: 1080, y: 324, w: 24, h: 71 }, { x: 1080, y: 520, w: 24, h: 130 },
+      { x: 1080, y: 674, w: 24, h: 106 }, { x: 1080, y: 880, w: 24, h: 96 },
+      { x: 250, y: 24, w: 18, h: 84 }, { x: 250, y: 205, w: 18, h: 95 },
+      { x: 185, y: 344, w: 18, h: 90 }, { x: 185, y: 510, w: 18, h: 118 },
+      { x: 350, y: 674, w: 24, h: 110 }, { x: 350, y: 856, w: 24, h: 120 },
+      { x: 680, y: 324, w: 20, h: 82 }, { x: 680, y: 492, w: 20, h: 132 },
+      { x: 930, y: 324, w: 20, h: 72 }, { x: 930, y: 500, w: 20, h: 124 }
+    ];
+  }
+  function makeLostUndergroundObstacles() {
+    return [
+      { x: 310, y: 62, w: 72, h: 36 }, { x: 640, y: 205, w: 95, h: 40 },
+      { x: 1175, y: 195, w: 72, h: 48 }, { x: 160, y: 470, w: 72, h: 44 },
+      { x: 955, y: 550, w: 68, h: 48 }, { x: 1180, y: 430, w: 74, h: 42 },
+      { x: 1490, y: 385, w: 48, h: 58 }, { x: 1215, y: 720, w: 90, h: 44 }
     ];
   }
   function makeEmergencyModeFurniture() {
@@ -707,6 +805,124 @@
       machine.warning = warning;
       machine.countdown = warning ? Math.ceil(period - 2 - phase) : 0;
     }
+  }
+  function updateLostUnderground(dt) {
+    if (game.levelIndex !== 6) return;
+    if (!game.undergroundEntered && distance(game.player, { x: 110, y: 145 }) > 58) {
+      game.undergroundEntered = true;
+      game.undergroundStep = Math.max(game.undergroundStep, 1);
+      updateObjective("Find and activate the first navigation terminal");
+      showToast("FACILITY ENTERED · Explore nearby rooms to reveal them on your minimap");
+    }
+    game.undergroundTerminals.forEach((terminal) => { terminal.pulse += dt * 2.4; });
+    game.undergroundNodes.forEach((node) => { node.pulse += dt * 2.2; });
+    game.undergroundMovables.forEach((item) => { item.pulse += dt * 2; });
+    if (game.undergroundPowerSwitch) game.undergroundPowerSwitch.pulse += dt * 2.5;
+    markUndergroundExploration();
+  }
+  function buildUndergroundBlockedMap() {
+    const blocked = new Uint8Array(UNDERGROUND_MAP_COLUMNS * UNDERGROUND_MAP_ROWS);
+    for (let row = 0; row < UNDERGROUND_MAP_ROWS; row++) {
+      for (let column = 0; column < UNDERGROUND_MAP_COLUMNS; column++) {
+        const x = column * UNDERGROUND_MAP_CELL + UNDERGROUND_MAP_CELL / 2;
+        const y = row * UNDERGROUND_MAP_CELL + UNDERGROUND_MAP_CELL / 2;
+        const index = row * UNDERGROUND_MAP_COLUMNS + column;
+        if (game.walls.some((wall) => x >= wall.x && x <= wall.x + wall.w && y >= wall.y && y <= wall.y + wall.h)) blocked[index] = 1;
+      }
+    }
+    return blocked;
+  }
+  function markUndergroundExploration() {
+    if (game.levelIndex !== 6 || !game.undergroundExplored || !game.player) return;
+    const column = Math.floor(game.player.x / UNDERGROUND_MAP_CELL);
+    const row = Math.floor(game.player.y / UNDERGROUND_MAP_CELL);
+    const radius = game.player.lightOn && game.battery > 0 ? 2 : 1;
+    for (let y = row - radius; y <= row + radius; y++) {
+      for (let x = column - radius; x <= column + radius; x++) {
+        if (x < 0 || y < 0 || x >= UNDERGROUND_MAP_COLUMNS || y >= UNDERGROUND_MAP_ROWS) continue;
+        if ((x - column) ** 2 + (y - row) ** 2 > radius ** 2 + .5) continue;
+        game.undergroundExplored[y * UNDERGROUND_MAP_COLUMNS + x] = 1;
+      }
+    }
+  }
+  function drawUndergroundMinimap() {
+    const shell = $("underground-map-shell");
+    const map = $("underground-minimap");
+    shell.hidden = game.levelIndex !== 6;
+    if (shell.hidden || !game.undergroundExplored) return;
+    const mapContext = map.getContext("2d");
+    const width = map.width, height = map.height;
+    mapContext.clearRect(0, 0, width, height);
+    mapContext.fillStyle = "#060b15";
+    mapContext.fillRect(0, 0, width, height);
+    const cellWidth = width / UNDERGROUND_MAP_COLUMNS;
+    const cellHeight = height / UNDERGROUND_MAP_ROWS;
+    for (let row = 0; row < UNDERGROUND_MAP_ROWS; row++) {
+      for (let column = 0; column < UNDERGROUND_MAP_COLUMNS; column++) {
+        const index = row * UNDERGROUND_MAP_COLUMNS + column;
+        if (!game.undergroundExplored[index]) continue;
+        mapContext.fillStyle = game.undergroundMapBlocked && game.undergroundMapBlocked[index]
+          ? "#40445a"
+          : "#18283c";
+        mapContext.fillRect(column * cellWidth + .5, row * cellHeight + .5, cellWidth - 1, cellHeight - 1);
+      }
+    }
+    mapContext.fillStyle = "rgba(102,131,171,.68)";
+    for (const wall of game.walls) {
+      const left = Math.max(0, Math.floor(wall.x / UNDERGROUND_MAP_CELL));
+      const right = Math.min(UNDERGROUND_MAP_COLUMNS - 1, Math.floor((wall.x + wall.w) / UNDERGROUND_MAP_CELL));
+      const top = Math.max(0, Math.floor(wall.y / UNDERGROUND_MAP_CELL));
+      const bottom = Math.min(UNDERGROUND_MAP_ROWS - 1, Math.floor((wall.y + wall.h) / UNDERGROUND_MAP_CELL));
+      let revealed = false;
+      for (let row = top; row <= bottom && !revealed; row++) {
+        for (let column = left; column <= right; column++) {
+          if (game.undergroundExplored[row * UNDERGROUND_MAP_COLUMNS + column]) { revealed = true; break; }
+        }
+      }
+      if (revealed) mapContext.fillRect(wall.x / game.world.width * width, wall.y / game.world.height * height,
+        Math.max(1, wall.w / game.world.width * width), Math.max(1, wall.h / game.world.height * height));
+    }
+    if (game.undergroundRouteRevealed) {
+      mapContext.save();
+      mapContext.strokeStyle = "rgba(100,224,227,.9)";
+      mapContext.lineWidth = 2;
+      mapContext.setLineDash([3, 2]);
+      mapContext.beginPath();
+      mapContext.moveTo(800 / game.world.width * width, 455 / game.world.height * height);
+      mapContext.lineTo(800 / game.world.width * width, 625 / game.world.height * height);
+      mapContext.lineTo(800 / game.world.width * width, 700 / game.world.height * height);
+      mapContext.lineTo(800 / game.world.width * width, 875 / game.world.height * height);
+      mapContext.stroke();
+      mapContext.restore();
+    }
+    const drawMarker = (point, color, radius) => {
+      const column = Math.floor(point.x / UNDERGROUND_MAP_CELL);
+      const row = Math.floor(point.y / UNDERGROUND_MAP_CELL);
+      if (!game.undergroundExplored[row * UNDERGROUND_MAP_COLUMNS + column]) return;
+      mapContext.fillStyle = color;
+      mapContext.beginPath();
+      mapContext.arc(point.x / game.world.width * width, point.y / game.world.height * height, radius, 0, Math.PI * 2);
+      mapContext.fill();
+    };
+    game.undergroundTerminals.forEach((terminal) => drawMarker(terminal, terminal.active ? "#70e6d0" : "#b794ff", 2.2));
+    if (game.undergroundRouteRevealed) drawMarker(game.generators[0], game.undergroundGeneratorRestored ? "#ffd46e" : "#ff9d76", 2.7);
+    game.items.filter((item) => item.type === "keycard" || item.type === "energy")
+      .forEach((item) => drawMarker(item, item.type === "keycard" ? "#ffe17b" : "#d0adff", 1.8));
+    game.doors.filter((door) => door.locked)
+      .forEach((door) => drawMarker({ x: door.x + door.w / 2, y: door.y + door.h / 2 }, "#ffad72", 2));
+    game.undergroundMovables.filter((item) => !item.moved)
+      .forEach((item) => drawMarker({ x: item.x + item.w / 2, y: item.y + item.h / 2 }, "#c7b2ff", 2));
+    const playerX = game.player.x / game.world.width * width;
+    const playerY = game.player.y / game.world.height * height;
+    mapContext.fillStyle = "#f4fbff";
+    mapContext.shadowColor = "#6bdcff";
+    mapContext.shadowBlur = 7;
+    mapContext.beginPath();
+    mapContext.arc(playerX, playerY, 2.6, 0, Math.PI * 2);
+    mapContext.fill();
+    mapContext.shadowBlur = 0;
+    $("underground-map-status").textContent = `${game.undergroundTerminalCount}/2 LINKS${game.undergroundRouteRevealed ? " · ROUTE FOUND" : ""}`;
+    map.setAttribute("aria-label", `Underground map. ${game.undergroundTerminalCount} of 2 navigation terminals active${game.undergroundRouteRevealed ? ", main generator route revealed" : ""}. Nearby explored rooms are shown.`);
   }
   function interactWithEmergencyMode() {
     const panel = game.emergencyPanels.find((item) =>
@@ -908,6 +1124,7 @@
     return inDeepWater || hitsFloodGate ||
       (game.levelIndex === 5 && (game.emergencyDoors.some((door) => !door.unlocked && hitsRect(door)) ||
         game.emergencyMachines.some((machine) => machine.active && hitsRect(machine)))) ||
+      (game.levelIndex === 6 && game.undergroundMovables.some((item) => !item.moved && hitsRect(item))) ||
       game.obstacles.some(hitsRect) ||
       game.walls.some(hitsRect) ||
       game.furniture.some(hitsRect) ||
@@ -956,6 +1173,7 @@
     game.time += dt;
     updateFloodedWater(dt);
     updateEmergencyMode(dt);
+    updateLostUnderground(dt);
     if (game.hazard) {
       const phase = game.time % 16;
       const cycle = Math.floor(game.time / 16);
@@ -983,7 +1201,7 @@
     if (game.state !== "playing") return;
     if (level.tutorial && game.tutorialStep === 0 && game.tutorialMoved > 85) setTutorialStep(1);
 
-    game.darkness = game.levelIndex === 5 && game.emergencyStabilized
+    game.darkness = (game.levelIndex === 5 && game.emergencyStabilized) || (game.levelIndex === 6 && game.undergroundPowerOnline)
       ? approach(game.darkness, 18, dt * 22)
       : level.tutorial
       ? clamp(12 + game.time * 0.025, 12, 30)
@@ -1049,6 +1267,9 @@
       } else if (game.levelIndex === 5) {
         game.emergencyStep = 8;
         updateObjective("Emergency system stable · mission complete");
+      } else if (game.levelIndex === 6) {
+        game.undergroundStep = 9;
+        updateObjective("Underground power restored · exit reached");
       } else {
         updateObjective(`${game.generators.length}/${game.generators.length} generators restored · exit reached`);
       }
@@ -1061,7 +1282,7 @@
   }
   function isSafeLight(point) {
     return game.emergencyZones.some((zone) => distance(point, zone) < zone.radius * .72) ||
-      (game.levelIndex === 5 && game.securityLights.some((light) =>
+      ((game.levelIndex === 3 || game.levelIndex === 5) && game.securityLights.some((light) =>
         light.activeUntil > game.time && distance(point, light) < light.radius * .72));
   }
   function hasClearEnemySight(enemy, target) {
@@ -1319,11 +1540,16 @@
     const item = game.items.find((candidate) => distance(game.player, candidate) < 48 &&
       !(level.tutorial && candidate.type === "battery" && game.tutorialStep < 2));
     if (item) { collectItem(item); return; }
+    if (game.levelIndex === 6 && interactWithLostUnderground()) return;
     if (game.levelIndex === 5 && interactWithEmergencyMode()) return;
     const door = game.doors.find((candidate) => candidate.locked && distance(game.player, { x: candidate.x + candidate.w / 2, y: candidate.y + candidate.h / 2 }) < 82);
     if (door) {
+      if (game.levelIndex === 6 && door.id === "core" && game.inventory.keycards < 2) {
+        showToast("CORE ROUTE REQUIRES BOTH KEYCARDS · One for each bulkhead");
+        return;
+      }
       if (game.inventory.keycards <= 0) {
-        showToast("Restricted vault · find its yellow keycard");
+        showToast(game.levelIndex === 6 ? `${door.label} locked · find a yellow keycard` : "Restricted vault · find its yellow keycard");
         return;
       }
       game.inventory.keycards--;
@@ -1332,7 +1558,13 @@
       game.score += 150;
       burst(door.x + door.w / 2, door.y + door.h / 2, "#ffd46e", 18);
       activateAudioHook(650, .2);
-      showToast("Vault keycard accepted · restricted cache unlocked");
+      if (game.levelIndex === 6 && door.id === "core") {
+        game.undergroundStep = Math.max(game.undergroundStep, 5);
+        updateObjective("Open the core bulkhead · solve the node-routing puzzle");
+        showToast("CORE KEYCARD ACCEPTED · Generator vault open; follow the lit route");
+      } else if (game.levelIndex === 6 && door.id === "exit") {
+        showToast("EAST TUNNEL KEYCARD ACCEPTED · Exit sector unlocked");
+      } else showToast("Vault keycard accepted · restricted cache unlocked");
       renderInventory();
       updateHud();
       return;
@@ -1366,6 +1598,117 @@
     }
     if (game.kits <= 0) { showToast("No repair kits. Find a glowing blue supply crate."); return; }
     beginGeneratorRepair(generator);
+  }
+  function interactWithLostUnderground() {
+    const terminal = game.undergroundTerminals.find((item) => distance(game.player, item) < 70);
+    if (terminal) {
+      if (terminal.active) {
+        showToast(`${terminal.label} already linked · ${game.undergroundTerminalCount}/2 terminals online`);
+        return true;
+      }
+      terminal.active = true;
+      game.undergroundTerminalCount = game.undergroundTerminals.filter((item) => item.active).length;
+      game.score += 125;
+      burst(terminal.x, terminal.y, "#64e0e3", 16);
+      activateAudioHook(620 + game.undergroundTerminalCount * 90, .16, "triangle");
+      if (game.undergroundTerminalCount === 1) {
+        game.undergroundStep = Math.max(game.undergroundStep, 2);
+        updateObjective("Find and activate the second navigation terminal");
+        showToast("NAV LINK 1/2 ONLINE · The lower route still needs a second terminal");
+      } else {
+        game.undergroundRouteRevealed = true;
+        game.undergroundStep = Math.max(game.undergroundStep, 3);
+        if (game.undergroundKeycardsFound >= 2) {
+          game.undergroundStep = Math.max(game.undergroundStep, 4);
+          updateObjective("Use a keycard on the core bulkhead");
+        } else updateObjective(game.undergroundKeycardsFound === 1
+          ? "Find the second keycard · one is still needed for the exit bulkhead"
+          : "Collect two keycards · follow the route to the core bulkhead");
+        showToast("NAV NETWORK ONLINE · Main-generator route revealed on your minimap");
+      }
+      updateHud();
+      return true;
+    }
+    const movable = game.undergroundMovables.find((item) => !item.moved &&
+      distance(game.player, { x: item.x + item.w / 2, y: item.y + item.h / 2 }) < 72);
+    if (movable) {
+      movable.moved = true;
+      game.score += 100;
+      invalidateNavigation();
+      burst(movable.x + movable.w / 2, movable.y + movable.h / 2, "#72d9e8", 14);
+      showToast("RACK PUSHED ASIDE · Hidden research cache revealed");
+      updateHud();
+      return true;
+    }
+    const node = game.undergroundNodes.find((item) => distance(game.player, item) < 68);
+    if (node) {
+      if (!game.undergroundRouteRevealed) {
+        showToast("ROUTING CONSOLE OFFLINE · Activate both navigation terminals first");
+        return true;
+      }
+      if (!game.doors.find((door) => door.id === "core" && !door.locked)) {
+        showToast("CORE BULKHEAD LOCKED · Use a keycard to reach the routing chamber");
+        return true;
+      }
+      if (game.undergroundRoutingComplete) {
+        showToast("POWER ROUTE CONNECTED · Repair the main generator");
+        return true;
+      }
+      const expected = game.undergroundPuzzleSequence[game.undergroundPuzzleStep];
+      if (node.id !== expected) {
+        game.undergroundPuzzleStep = 0;
+        game.undergroundNodes.forEach((item) => { item.active = false; });
+        activateAudioHook(170, .16, "square");
+        showToast("OPEN CIRCUIT · Retry the charted route: 3 → 1 → 4 → 2");
+      } else {
+        node.active = true;
+        game.undergroundPuzzleStep++;
+        game.score += 80;
+        burst(node.x, node.y, node.color, 12);
+        activateAudioHook(520 + game.undergroundPuzzleStep * 70, .12);
+        if (game.undergroundPuzzleStep === game.undergroundPuzzleSequence.length) {
+          game.undergroundRoutingComplete = true;
+          game.undergroundStep = Math.max(game.undergroundStep, 6);
+          updateObjective("Repair the main generator");
+          showToast("POWER ROUTE CONNECTED · Main generator interlock released");
+        } else {
+          showToast(`NODE LINK ${game.undergroundPuzzleStep}/4 · Continue with the charted sequence`);
+        }
+      }
+      updateHud();
+      return true;
+    }
+    const powerSwitch = game.undergroundPowerSwitch;
+    if (powerSwitch && distance(game.player, powerSwitch) < 75) {
+      if (!game.undergroundGeneratorRestored) {
+        showToast("GRID SWITCH INTERLOCKED · Repair the main generator first");
+      } else if (powerSwitch.active) {
+        showToast("UNDERGROUND DISTRIBUTION ONLINE · Reach the east tunnel exit");
+      } else {
+        powerSwitch.active = true;
+        game.undergroundPowerOnline = true;
+        game.undergroundStep = Math.max(game.undergroundStep, 8);
+        game.stationPowerTarget = 1;
+        if (game.exit) { game.exit.unlocked = true; invalidateNavigation(); }
+        game.score += 350;
+        burst(powerSwitch.x, powerSwitch.y, "#5ae5d1", 30);
+        activateAudioHook(760, .3, "triangle");
+        updateObjective("Reach the east tunnel exit");
+        showToast("UNDERGROUND GRID RESTORED · Emergency lights online · exit unlocked");
+        updateHud();
+      }
+      return true;
+    }
+    const generator = game.generators.find((item) => !item.repaired && distance(game.player, item) < GENERATOR_INTERACT_RADIUS);
+    if (generator) {
+      if (!game.undergroundRouteRevealed) showToast("GENERATOR INTERLOCKED · Link both navigation terminals");
+      else if (!game.doors.find((door) => door.id === "core" && !door.locked)) showToast("CORE BULKHEAD LOCKED · Find a keycard");
+      else if (!game.undergroundRoutingComplete) showToast("GENERATOR INTERLOCKED · Complete the charted node route");
+      else if (game.kits <= 0) showToast("No repair kits. Find a glowing blue supply crate.");
+      else beginGeneratorRepair(generator);
+      return true;
+    }
+    return false;
   }
   function interactWithSecurityWing() {
     if (game.player.hidden) {
@@ -1538,7 +1881,18 @@
       if (LEVELS[game.levelIndex].tutorial && game.tutorialStep === 2) setTutorialStep(3);
     }
     else if (item.type === "energy") game.inventory.energyCells++;
-    else if (item.type === "keycard") game.inventory.keycards++;
+    else if (item.type === "keycard") {
+      game.inventory.keycards++;
+      if (game.levelIndex === 6) {
+        game.undergroundKeycardsFound++;
+        if (game.undergroundTerminalCount >= 2) {
+          if (game.undergroundKeycardsFound >= 2) {
+            game.undergroundStep = Math.max(game.undergroundStep, 4);
+            updateObjective("Use a keycard on the core bulkhead");
+          } else updateObjective("Find the second keycard · one is still needed for the exit bulkhead");
+        }
+      }
+    }
     else if (item.type === "fuse") {
       game.spareFuse = true;
       game.electricalStep = 2;
@@ -1550,7 +1904,9 @@
     activateAudioHook(item.type === "energy" ? 740 : 520, .12);
     showToast(item.type === "fuse"
       ? "SPARE FUSE SECURED · Electrical Panel 02 unlocked"
-      : `${reward.name} collected`);
+      : item.type === "keycard" && game.levelIndex === 6
+        ? `UNDERGROUND KEYCARD ${game.undergroundKeycardsFound}/2 · ${game.inventory.keycards} ready`
+        : `${reward.name} collected`);
     renderInventory();
     updateHud();
   }
@@ -1793,6 +2149,16 @@
       updateHud();
       return;
     }
+    if (game.levelIndex === 6) {
+      game.undergroundGeneratorRestored = true;
+      game.undergroundStep = Math.max(game.undergroundStep, 7);
+      game.stationPowerTarget = .55;
+      burst(generator.x, generator.y, "#5ae5d1", 34);
+      updateObjective("Activate the underground grid switch");
+      showToast("MAIN GENERATOR ONLINE · Distribution relay still needs manual activation");
+      updateHud();
+      return;
+    }
     if (game.levelIndex === 3) {
       game.stationPowerTarget = game.restored / game.generators.length;
       game.disturbance = { x: generator.x, y: generator.y, radius: 300, until: game.time + 3 };
@@ -1883,6 +2249,8 @@
             ? "Flooded station restored · mission complete"
             : game.levelIndex === 5
               ? "Emergency system stabilized · mission complete"
+              : game.levelIndex === 6
+                ? "Underground power restored · mission complete"
           : `${game.generators.length}/${game.generators.length} generators restored · mission complete`);
       if (game.exit) burst(game.exit.x, game.exit.y, "#ffe17b", 48);
     } else {
@@ -1906,6 +2274,8 @@
             ? `You drained both flooded basins, restored three waterlogged generators, and escaped in ${formatTime(game.time)}.`
           : game.levelIndex === 5
             ? `You followed the A → B → C control route, repaired the backup generator, and stabilized emergency power in ${formatTime(game.time)}.`
+          : game.levelIndex === 6
+            ? `You uncovered the generator route, reconnected the underground grid, and escaped through the east tunnel in ${formatTime(game.time)}.`
         : `${LEVELS[game.levelIndex].name} restored · ${game.generators.length}/${game.generators.length} objectives complete in ${formatTime(game.time)}.`
       : "The shadows caught up. Regroup, collect supplies, and try the sector again.";
     $("result-score").textContent = formattedScore(game.score);
@@ -1960,7 +2330,7 @@
       ? clamp(Math.round(game.darkness * .52 + game.levelIndex * 4 + Math.max(0, 260 - enemyDistance) * .12), 0, 100)
       : Math.floor(game.darkness * .15);
     $("threat-value").textContent = threat < 28 ? "LOW" : threat < 62 ? "ELEVATED" : "HIGH";
-    $("enemy-warning").classList.toggle("visible", (game.levelIndex === 3 || game.levelIndex === 4 || game.levelIndex === 5) && game.state === "playing" && enemyDistance < 270);
+    $("enemy-warning").classList.toggle("visible", (game.levelIndex === 3 || game.levelIndex === 4 || game.levelIndex === 5 || game.levelIndex === 6) && game.state === "playing" && enemyDistance < 270);
     $("enemy-warning").classList.toggle("critical", enemyDistance < 120 && !game.player.hidden);
     $("enemy-warning").classList.toggle("hidden-safe", Boolean(game.player.hidden));
     $("enemy-warning").textContent = game.player.hidden
@@ -2005,10 +2375,12 @@
         ? Math.round(clamp(game.waterStep, 0, 7) / 7 * 100)
       : game.levelIndex === 5
         ? Math.round(clamp(game.emergencyStep, 0, 8) / 8 * 100)
+      : game.levelIndex === 6
+        ? Math.round(clamp(game.undergroundStep, 0, 9) / 9 * 100)
       : game.generators.length ? Math.round(game.restored / game.generators.length * 100) : 0;
     $("mission-progress-fill").style.width = `${objectiveProgress}%`;
     $("mission-progress").setAttribute("aria-valuenow", String(objectiveProgress));
-    $("mission-progress").setAttribute("aria-label", level.tutorial ? "Tutorial steps completed" : game.levelIndex === 2 ? "Electrical network objectives completed" : game.levelIndex === 4 ? "Flooded station objectives completed" : game.levelIndex === 5 ? "Emergency mode objectives completed" : "Generator objectives completed");
+    $("mission-progress").setAttribute("aria-label", level.tutorial ? "Tutorial steps completed" : game.levelIndex === 2 ? "Electrical network objectives completed" : game.levelIndex === 4 ? "Flooded station objectives completed" : game.levelIndex === 5 ? "Emergency mode objectives completed" : game.levelIndex === 6 ? "Underground facility objectives completed" : "Generator objectives completed");
     $("mission-status").textContent = level.tutorial
       ? `${clamp(game.tutorialStep, 0, 7)}/7 STEPS · ${7 - clamp(game.tutorialStep, 0, 7)} LEFT`
       : game.levelIndex === 2
@@ -2017,6 +2389,8 @@
         ? `${clamp(game.waterStep, 0, 7)}/7 TASKS · ${7 - clamp(game.waterStep, 0, 7)} LEFT`
       : game.levelIndex === 5
         ? `${clamp(game.emergencyStep, 0, 8)}/8 TASKS · ${8 - clamp(game.emergencyStep, 0, 8)} LEFT`
+      : game.levelIndex === 6
+        ? `${clamp(game.undergroundStep, 0, 9)}/9 TASKS · ${9 - clamp(game.undergroundStep, 0, 9)} LEFT`
       : `${game.restored}/${game.generators.length} COMPLETE · ${game.generators.length - game.restored} LEFT`;
     const nearbyItem = game.state === "playing" && game.items.find((item) => distance(game.player, item) < 48 &&
       !(level.tutorial && item.type === "battery" && game.tutorialStep < 2));
@@ -2034,15 +2408,31 @@
       game.emergencySwitches.find((item) => distance(game.player, item) < GENERATOR_INTERACT_RADIUS);
     const nearbyEmergencyDoor = game.state === "playing" && game.levelIndex === 5 &&
       game.emergencyDoors.find((door) => distance(game.player, { x: door.x + door.w / 2, y: door.y + door.h / 2 }) < 82);
+    const nearbyUndergroundTerminal = game.state === "playing" && game.levelIndex === 6 &&
+      game.undergroundTerminals.find((terminal) => distance(game.player, terminal) < 70);
+    const nearbyUndergroundNode = game.state === "playing" && game.levelIndex === 6 &&
+      game.undergroundNodes.find((node) => distance(game.player, node) < 68);
+    const nearbyUndergroundMovable = game.state === "playing" && game.levelIndex === 6 &&
+      game.undergroundMovables.find((item) => !item.moved && distance(game.player, { x: item.x + item.w / 2, y: item.y + item.h / 2 }) < 72);
+    const nearbyUndergroundSwitch = game.state === "playing" && game.levelIndex === 6 && game.undergroundPowerSwitch &&
+      distance(game.player, game.undergroundPowerSwitch) < 75;
     const nearbyExit = game.state === "playing" && game.exit && game.exit.unlocked && distance(game.player, game.exit) < 55;
     const nearbySecurityLight = game.state === "playing" && game.levelIndex === 3 &&
       game.securityLights.find((light) => distance(game.player, light) < 70);
     const nearbyHidingSpot = game.state === "playing" && game.levelIndex === 3 && !game.player.hidden &&
       game.hidingSpots.find((spot) => distance(game.player, spot) < 52);
     const prompt = $("interaction-prompt");
-    prompt.classList.toggle("visible", Boolean(game.player.hidden || nearbyItem || nearbyDoor || nearbyGenerator || nearbyElectricalStation || nearbyElectricalSwitch || nearbyFloodPump || nearbyEmergencyPanel || nearbyEmergencySwitch || nearbyEmergencyDoor || nearbyExit || nearbySecurityLight || nearbyHidingSpot));
+    prompt.classList.toggle("visible", Boolean(game.player.hidden || nearbyItem || nearbyDoor || nearbyGenerator || nearbyElectricalStation || nearbyElectricalSwitch || nearbyFloodPump || nearbyEmergencyPanel || nearbyEmergencySwitch || nearbyEmergencyDoor || nearbyUndergroundTerminal || nearbyUndergroundNode || nearbyUndergroundMovable || nearbyUndergroundSwitch || nearbyExit || nearbySecurityLight || nearbyHidingSpot));
     if (nearbyItem) $("interaction-label").textContent = `COLLECT ${nearbyItem.type === "kit" ? "REPAIR KIT" : nearbyItem.type === "energy" ? "ENERGY CELL" : nearbyItem.type === "keycard" ? "KEYCARD" : nearbyItem.type === "fuse" ? "SPARE FUSE" : nearbyItem.type === "supplies" ? "EMERGENCY SUPPLIES" : "BATTERY PACK"}`;
-    else if (nearbyDoor) $("interaction-label").textContent = "USE KEYCARD · VAULT DOOR";
+    else if (nearbyDoor) $("interaction-label").textContent = `USE KEYCARD · ${nearbyDoor.label || "VAULT DOOR"}`;
+    else if (nearbyUndergroundTerminal) $("interaction-label").textContent = nearbyUndergroundTerminal.active
+      ? `${nearbyUndergroundTerminal.label} · LINKED`
+      : `ACTIVATE ${nearbyUndergroundTerminal.label}`;
+    else if (nearbyUndergroundNode) $("interaction-label").textContent = `CONNECT ${nearbyUndergroundNode.label}`;
+    else if (nearbyUndergroundMovable) $("interaction-label").textContent = "PUSH RACK · REVEAL CACHE";
+    else if (nearbyUndergroundSwitch) $("interaction-label").textContent = game.undergroundPowerSwitch.active
+      ? "UNDERGROUND POWER · ONLINE"
+      : "ACTIVATE UNDERGROUND GRID SWITCH";
     else if (nearbyElectricalSwitch) $("interaction-label").textContent = nearbyElectricalSwitch.final
       ? `${nearbyElectricalSwitch.on ? "DEACTIVATE" : "ACTIVATE"} MAIN CONTROL SWITCH`
       : `TOGGLE ${nearbyElectricalSwitch.label}`;
@@ -2065,6 +2455,7 @@
     else if (game.player.hidden) $("interaction-label").textContent = "LEAVE HIDING PLACE";
     else if (nearbyHidingSpot) $("interaction-label").textContent = `HIDE IN ${nearbyHidingSpot.label}`;
     else $("interaction-label").textContent = "INTERACT";
+    drawUndergroundMinimap();
   }
   function renderInventory() {
     updateHud();
@@ -2118,6 +2509,7 @@
     drawShadowsAwakeStation();
     drawFloodedStation();
     drawEmergencyMode();
+    drawLostUnderground();
     drawDoors();
     drawExit();
     drawItems();
@@ -2146,6 +2538,23 @@
     ctx.strokeStyle = "rgba(121,160,209,.07)"; ctx.lineWidth = 1;
     for (let x = 0; x < game.world.width; x += 320) {
       ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, 30); ctx.stroke();
+    }
+  }
+  if (game.levelIndex === 6) {
+    for (const terminal of game.undergroundTerminals) {
+      eraseDarkness(terminal.x - c.x, terminal.y - c.y, terminal.active ? 105 : 66, terminal.active ? .9 : .65);
+    }
+    for (const node of game.undergroundNodes) {
+      if (node.active) eraseDarkness(node.x - c.x, node.y - c.y, 52, .78);
+    }
+    if (game.undergroundPowerSwitch) {
+      const radius = game.undergroundPowerOnline ? 135 : 52;
+      eraseDarkness(game.undergroundPowerSwitch.x - c.x, game.undergroundPowerSwitch.y - c.y, radius, .88);
+    }
+    if (game.undergroundPowerOnline) {
+      for (const point of [{ x: 1450, y: 170 }, { x: 800, y: 455 }, { x: 1450, y: 520 }, { x: 1480, y: 900 }]) {
+        eraseDarkness(point.x - c.x, point.y - c.y, 115, .82);
+      }
     }
   }
   function drawFloodedWater() {
@@ -2476,6 +2885,148 @@
       ctx.fillStyle = `rgba(255,47,55,${.035 + Math.abs(Math.sin(game.time * 7)) * .04})`;
       ctx.fillRect(0, 0, game.world.width, game.world.height);
       drawStationLabel(800, 52, "CRITICAL BACKUP · RESTORE POWER", "#ff7168");
+    }
+    ctx.restore();
+  }
+  function drawLostUnderground() {
+    if (game.levelIndex !== 6) return;
+    ctx.save();
+    for (const room of [
+      { x: 24, y: 24, w: 496, h: 276, color: "rgba(49,83,115,.07)" },
+      { x: 544, y: 24, w: 536, h: 276, color: "rgba(57,49,100,.07)" },
+      { x: 1104, y: 24, w: 472, h: 276, color: "rgba(39,94,104,.07)" },
+      { x: 24, y: 324, w: 496, h: 326, color: "rgba(46,83,111,.08)" },
+      { x: 544, y: 324, w: 536, h: 326, color: "rgba(56,60,115,.07)" },
+      { x: 1104, y: 324, w: 472, h: 326, color: "rgba(32,95,104,.07)" },
+      { x: 24, y: 674, w: 496, h: 302, color: "rgba(46,83,111,.08)" },
+      { x: 544, y: 674, w: 536, h: 302, color: "rgba(77,55,112,.08)" },
+      { x: 1104, y: 674, w: 472, h: 302, color: "rgba(34,107,103,.08)" }
+    ]) {
+      ctx.fillStyle = room.color;
+      ctx.fillRect(room.x, room.y, room.w, room.h);
+      ctx.strokeStyle = "rgba(105,167,197,.1)";
+      ctx.strokeRect(room.x + 8, room.y + 8, room.w - 16, room.h - 16);
+    }
+    for (const zone of game.emergencyZones) {
+      const radius = zone.radius * .72;
+      const glow = ctx.createRadialGradient(zone.x, zone.y, 3, zone.x, zone.y, radius);
+      glow.addColorStop(0, "rgba(76,218,220,.15)");
+      glow.addColorStop(.72, "rgba(76,218,220,.06)");
+      glow.addColorStop(1, "rgba(76,218,220,0)");
+      ctx.fillStyle = glow;
+      ctx.fillRect(zone.x - radius, zone.y - radius, radius * 2, radius * 2);
+      ctx.strokeStyle = `rgba(97,224,216,${.2 + Math.sin(game.time * 2) * .04})`;
+      ctx.setLineDash([5, 8]);
+      ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.arc(zone.x, zone.y, radius, 0, Math.PI * 2); ctx.stroke();
+      ctx.setLineDash([]);
+      drawStationLabel(zone.x, zone.y + radius + 14, "ILLUMINATED SAFE ROOM", "#69e2d5");
+    }
+    for (const wall of game.walls) {
+      ctx.fillStyle = "rgba(0,0,0,.38)";
+      ctx.fillRect(wall.x + 5, wall.y + 6, wall.w, wall.h);
+      const gradient = ctx.createLinearGradient(wall.x, wall.y, wall.x + wall.w, wall.y + wall.h);
+      gradient.addColorStop(0, "#263650");
+      gradient.addColorStop(.52, "#1a2940");
+      gradient.addColorStop(1, "#101c30");
+      ctx.fillStyle = gradient;
+      ctx.fillRect(wall.x, wall.y, wall.w, wall.h);
+      ctx.strokeStyle = "rgba(91,205,216,.27)";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(wall.x + 1, wall.y + 1, Math.max(0, wall.w - 2), Math.max(0, wall.h - 2));
+    }
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.setLineDash([12, 10]);
+    ctx.lineDashOffset = -game.time * 17;
+    ctx.strokeStyle = game.undergroundRoutingComplete ? "rgba(87,230,191,.82)" : "rgba(84,169,215,.3)";
+    ctx.lineWidth = 3;
+    ctx.shadowColor = "#4dcbd4";
+    ctx.shadowBlur = game.undergroundRoutingComplete ? 13 : 5;
+    ctx.beginPath();
+    ctx.moveTo(360, 160); ctx.lineTo(500, 160); ctx.lineTo(560, 160);
+    ctx.lineTo(800, 160); ctx.lineTo(800, 455);
+    if (game.undergroundRouteRevealed) {
+      ctx.lineTo(800, 615); ctx.lineTo(800, 690); ctx.lineTo(800, 875);
+    }
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.shadowBlur = 0;
+    for (const terminal of game.undergroundTerminals) {
+      const color = terminal.active ? "#70e6d0" : "#b794ff";
+      ctx.save();
+      ctx.translate(terminal.x, terminal.y);
+      ctx.scale(1 + Math.sin(terminal.pulse) * .1, 1 + Math.sin(terminal.pulse) * .1);
+      ctx.fillStyle = "rgba(7,15,28,.95)";
+      roundedRect(-21, -19, 42, 38, 6); ctx.fill();
+      ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.shadowColor = color;
+      ctx.shadowBlur = terminal.active ? 18 : 10;
+      roundedRect(-21, -19, 42, 38, 6); ctx.stroke();
+      ctx.fillStyle = color; roundedRect(-13, -11, 26, 13, 3); ctx.fill();
+      ctx.fillStyle = "#0c1724"; ctx.fillRect(-9, -7, 18, 2); ctx.fillRect(-9, -2, 12, 2);
+      ctx.fillStyle = terminal.active ? "#baffec" : "#e4d8ff";
+      ctx.beginPath(); ctx.arc(0, 9, 3 + Math.sin(terminal.pulse * 2) * .6, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+      drawStationLabel(terminal.x, terminal.y - 30, terminal.active ? `${terminal.label} · LINKED` : terminal.label, color);
+    }
+    for (const node of game.undergroundNodes) {
+      ctx.save();
+      ctx.translate(node.x, node.y);
+      ctx.fillStyle = "rgba(9,17,30,.96)";
+      ctx.beginPath(); ctx.arc(0, 0, 17, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = node.active ? "#64e0c3" : node.color;
+      ctx.lineWidth = node.active ? 3 : 2;
+      ctx.shadowColor = node.active ? "#64e0c3" : node.color;
+      ctx.shadowBlur = node.active ? 16 : 9;
+      ctx.beginPath(); ctx.arc(0, 0, 13, 0, Math.PI * 2); ctx.stroke();
+      ctx.fillStyle = node.active ? "#bcffec" : node.color;
+      ctx.beginPath(); ctx.arc(0, 0, 5, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+      drawStationLabel(node.x, node.y - 26, node.label, node.active ? "#72e7cf" : node.color);
+    }
+    for (let step = 1; step <= game.undergroundPuzzleStep; step++) {
+      const previous = game.undergroundNodes[game.undergroundPuzzleSequence[step - 1]];
+      const next = game.undergroundNodes[game.undergroundPuzzleSequence[step]];
+      if (!previous || !next) continue;
+      ctx.strokeStyle = "rgba(100,224,195,.88)";
+      ctx.shadowColor = "#64e0c3"; ctx.shadowBlur = 9; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(previous.x, previous.y); ctx.lineTo(next.x, next.y); ctx.stroke();
+      ctx.shadowBlur = 0;
+    }
+    drawStationLabel(800, 710, "ROUTE CHART · 3 → 1 → 4 → 2", "#d0b6ff");
+    const powerSwitch = game.undergroundPowerSwitch;
+    if (powerSwitch) {
+      const color = powerSwitch.active ? "#70f0d0" : "#ffbd68";
+      ctx.fillStyle = "#111d2b"; roundedRect(powerSwitch.x - 20, powerSwitch.y - 25, 40, 50, 5); ctx.fill();
+      ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.shadowColor = color; ctx.shadowBlur = powerSwitch.active ? 20 : 10;
+      roundedRect(powerSwitch.x - 20, powerSwitch.y - 25, 40, 50, 5); ctx.stroke();
+      ctx.shadowBlur = 0; ctx.fillStyle = color; ctx.fillRect(powerSwitch.x - 9, powerSwitch.y - 12, 18, 5);
+      ctx.beginPath(); ctx.arc(powerSwitch.x, powerSwitch.y + 6, 7 + Math.sin(powerSwitch.pulse) * 1.2, 0, Math.PI * 2); ctx.fill();
+      drawStationLabel(powerSwitch.x, powerSwitch.y - 37, powerSwitch.active ? "GRID SWITCH · ONLINE" : "UNDERGROUND GRID SWITCH", color);
+    }
+    for (const movable of game.undergroundMovables) {
+      const x = movable.x + (movable.moved ? -92 : 0);
+      ctx.fillStyle = "rgba(0,0,0,.35)"; ctx.fillRect(x + 4, movable.y + 5, movable.w, movable.h);
+      ctx.fillStyle = "#273041"; roundedRect(x, movable.y, movable.w, movable.h, 4); ctx.fill();
+      ctx.strokeStyle = movable.moved ? "rgba(91,205,216,.3)" : "#a790ff";
+      ctx.lineWidth = 2; ctx.stroke();
+      ctx.strokeStyle = "rgba(146,167,193,.6)";
+      ctx.beginPath();
+      ctx.moveTo(x + 10, movable.y + 9); ctx.lineTo(x + movable.w - 10, movable.y + movable.h - 9);
+      ctx.moveTo(x + movable.w - 10, movable.y + 9); ctx.lineTo(x + 10, movable.y + movable.h - 9); ctx.stroke();
+      if (!movable.moved) drawStationLabel(x + movable.w / 2, movable.y - 13, "MOVEABLE · CACHE BEHIND", "#c7b2ff");
+    }
+    drawStationLabel(260, 55, "INTAKE & NAVIGATION", "#72dce3");
+    drawStationLabel(810, 345, "CENTRAL RESEARCH TUNNEL", "#a99bff");
+    drawStationLabel(1320, 345, "ARCHIVES · KEYCARDS", "#72dce3");
+    drawStationLabel(810, 945, game.undergroundGeneratorRestored ? "MAIN GENERATOR · ONLINE" : "LOWER POWER VAULT", "#ffd779");
+    drawStationLabel(1480, 870, game.exit && game.exit.unlocked ? "EAST TUNNEL · EXIT OPEN" : "EAST TUNNEL · BULKHEAD LOCKED", game.exit && game.exit.unlocked ? "#70e6d0" : "#ffc95e");
+    if (game.undergroundRouteRevealed) {
+      ctx.strokeStyle = "rgba(100,224,227,.8)";
+      ctx.lineWidth = 2; ctx.setLineDash([7, 7]);
+      ctx.beginPath(); ctx.moveTo(800, 490); ctx.lineTo(800, 620); ctx.stroke();
+      ctx.setLineDash([]);
+      drawStationLabel(800, 605, "ROUTE TO MAIN GENERATOR", "#72e7db");
     }
     ctx.restore();
   }

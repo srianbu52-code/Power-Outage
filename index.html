@@ -61,6 +61,7 @@
             <article><span class="instruction-icon">Ⅱ</span><div><b>TAKE A BREATHER</b><p>Press <kbd>ESC</kbd> or <kbd>P</kbd> to pause. Darkness attracts the things lurking inside.</p></div></article>
           </div>
           <div class="tutorial-note"><span>FIRST SPARK · BEGINNER LEVEL</span> Follow the seven on-screen steps to learn movement, your flashlight, supplies, generator repair, and the emergency exit. In every sector, walk near an item or press <kbd>E</kbd> to collect it. Open inventory with <kbd>I</kbd>; emergency supplies heal with <kbd>H</kbd>, energy cells award bonus points, and vault keycards unlock restricted doors. In Level 3, connect the pulsing cable terminals in order, collect the spare fuse, and watch flashing hazard strips before crossing. Nearby isolator switches can safely disable their cable sections. In Level 4, the creature patrols and investigates noise before chasing you; red proximity alerts warn you. Use <kbd>E</kbd> at emergency lights to repel it, or hide in marked lockers. Safe illuminated zones protect you. In Level 5, use <kbd>E</kbd> at each marked pump. Deep water blocks the route until it drains; shallow water slows you, and highlighted currents push gently. Wait for the basin-clear message before entering a waterlogged generator room. Electrical panels there are safe to repair once the pump isolates and drains their basin. In Level 6, read Panel A’s route clue and activate panels A → B → C. Timed emergency switches latch doors open and create temporary shadow-repelling light; wait through the three-second machinery warning before crossing the marked press lane.</div>
+          <div class="tutorial-note"><span>LEVEL 7 · LOST UNDERGROUND</span> Your minimap reveals nearby rooms as you explore. Activate both navigation terminals, collect two keycards, and follow the route to the core. Connect nodes in the posted order 3 → 1 → 4 → 2; a wrong connection resets the puzzle. Push the marked lab rack with <kbd>E</kbd> to uncover an optional cache.</div>
           <button class="button button-primary" data-action="play">UNDERSTOOD <span>→</span></button>
         </div>
       </div>
@@ -88,6 +89,10 @@
       </div>
 
       <div class="screen hud-screen" id="hud-screen">
+        <div class="underground-map-shell" id="underground-map-shell" hidden>
+          <div class="underground-map-heading"><span>UNDERGROUND MAP</span><b id="underground-map-status">0/2 LINKS</b></div>
+          <canvas id="underground-minimap" width="200" height="130" role="img" aria-label="Unmapped underground facility"></canvas>
+        </div>
         <div class="hud-top">
           <div class="hud-level"><span class="hud-kicker">SECTOR <b id="hud-level-number">01</b></span><strong id="hud-level-name">FIRST SPARK</strong></div>
           <div class="objective">

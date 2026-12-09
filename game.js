@@ -3663,7 +3663,7 @@
       next.textContent = "TRY AGAIN →";
       next.dataset.action = "restart";
     }
-    $("result-restart").hidden = won && game.levelIndex === 9;
+    $("result-restart").hidden = !won || game.levelIndex === 9;
     $("result-level-select").hidden = !(won && game.levelIndex === 9);
     renderFinalVictorySummary();
     buildLevelButtons();

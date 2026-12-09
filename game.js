@@ -19,7 +19,7 @@
     { name: "First Spark", zone: "RESEARCH WING", objective: "Repair the main generator and reach the exit", generators: 1, darknessRate: 0.12, enemies: 0, palette: ["#17263a", "#24364b", "#ffc85e"], tutorial: true, description: "A quiet first shift. Learn the basics and bring one generator online." },
     { name: "The Dark Corridor", zone: "NORTH PASSAGE", objective: "Restore 2 corridor generators", generators: 2, darknessRate: 0.16, enemies: 1, palette: ["#182535", "#263447", "#78c5ff"], description: "Long sightlines and your first shadow in the halls." },
     { name: "Electric Trouble", zone: "ELECTRICAL MAINTENANCE FACILITY", objective: "Find the first damaged cable", generators: 1, darknessRate: 0.18, enemies: 0, palette: ["#111e29", "#263642", "#42d9ff"], description: "A distribution fault has cut power to the main control room." },
-    { name: "Shadows Awake", zone: "SERVICE LEVEL", objective: "Restore 3 service generators", generators: 3, darknessRate: 0.27, enemies: 3, palette: ["#17233b", "#29304d", "#8ba6ff"], description: "More generators. More movement in the dark." },
+    { name: "Shadows Awake", zone: "SECURITY RESEARCH WING", objective: "Explore the security wing and restore 3 generators", generators: 3, darknessRate: 0.22, enemies: 3, palette: ["#10182b", "#202944", "#75aaff"], description: "The security systems have detected movement in the dark." },
     { name: "The Flooded Station", zone: "PUMP CHAMBER", objective: "Restore 3 pump generators", generators: 3, darknessRate: 0.3, enemies: 3, palette: ["#102b39", "#1c4351", "#52d8dc"], description: "Water slows your escape. Watch your route and your battery." },
     { name: "Emergency Mode", zone: "REACTOR ACCESS", objective: "Restore 3 emergency generators", generators: 3, darknessRate: 0.34, enemies: 4, palette: ["#322334", "#49303b", "#ff8c70"], description: "Emergency lights are failing. Restore power before the station goes black." },
     { name: "Lost Underground", zone: "LOWER VAULT", objective: "Restore 4 vault generators", generators: 4, darknessRate: 0.36, enemies: 4, palette: ["#1d2140", "#30294f", "#a484ff"], description: "A maze of equipment bays with very little light." },
@@ -49,7 +49,7 @@
   const settings = readSettings();
   const game = {
     state: "menu", levelIndex: 0, player: null, generators: [], items: [], doors: [], enemies: [], particles: [],
-    world: WORLD, obstacles: [], walls: [], furniture: [], stationLights: [], corridorLights: [], emergencyZones: [], hazard: null, electricalStations: [], electricalSwitches: [], electricalHazards: [], electricalStep: 0, spareFuse: false, distributionOnline: false, decor: [], exit: null,
+    world: WORLD, obstacles: [], walls: [], furniture: [], stationLights: [], corridorLights: [], emergencyZones: [], hazard: null, electricalStations: [], electricalSwitches: [], electricalHazards: [], electricalStep: 0, spareFuse: false, distributionOnline: false, securityLights: [], hidingSpots: [], distantShadows: [],             escapeActive: false, escapeDeadline: 0, escapePressure: false, disturbance: null, damageRecovery: 0, enemyWarningCooldown: 0, enemyWarning: Infinity, lastFootstep: 0, navigation: null, decor: [], exit: null,
     keys: Object.create(null), camera: { x: 0, y: 0 }, time: 0,
     flashlight: null, repair: null, darkness: 12, battery: 100, lowBatteryWarned: false, stationPower: 0, stationPowerTarget: 0,
     health: 100, lowHealthWarned: false, kits: 0, inventory: { batteries: 0, energyCells: 0, keycards: 0, supplies: 0 }, score: 0, restored: 0, bonusSummary: null, lastDamage: 0,
@@ -66,6 +66,10 @@
       console.warn("Progress could not be loaded.", error);
       return { unlocked: 0, completed: 0, best: 0 };
     }
+  }
+  function invalidateNavigation() {
+    game.navigation = null;
+    game.enemies.forEach((enemy) => { enemy.path = null; enemy.nextPathAt = 0; });
   }
   function readSettings() {
     try { return Object.assign({ shake: true, audio: false }, JSON.parse(localStorage.getItem("powerOutageSettings") || "{}")); }
@@ -149,8 +153,11 @@
     game.time = 0; game.darkness = 12; game.battery = 100; game.lowBatteryWarned = false; game.health = 100; game.lowHealthWarned = false;
     game.kits = 0; game.inventory = { batteries: 0, energyCells: 0, keycards: 0, supplies: 0 };
     game.score = 0; game.restored = 0; game.bonusSummary = null; game.lastDamage = 0;
+    game.damageRecovery = 0; game.disturbance = null; game.enemyWarningCooldown = 0; game.enemyWarning = Infinity; game.lastFootstep = 0;
+    game.escapeActive = false; game.escapeDeadline = 0; game.escapePressure = false;
+    game.navigation = null;
     game.world = index === 0 ? { width: 960, height: 680 } : WORLD;
-    game.walls = index === 0 ? makeFirstSparkWalls() : index === 1 ? makeDarkCorridorWalls() : index === 2 ? makeElectricTroubleWalls() : [];
+    game.walls = index === 0 ? makeFirstSparkWalls() : index === 1 ? makeDarkCorridorWalls() : index === 2 ? makeElectricTroubleWalls() : index === 3 ? makeShadowsAwakeWalls() : [];
     game.furniture = index === 0 ? makeFirstSparkFurniture() : index === 1 ? makeDarkCorridorFurniture() : [];
     game.stationLights = index === 0 ? [{ x: 72, y: 48 }, { x: 500, y: 320 }, { x: 850, y: 50 }, { x: 875, y: 450 }] : [];
     game.corridorLights = index === 1 ? [
@@ -159,9 +166,30 @@
       { x: 1040, y: 405, phase: 0.6, period: 7.8, outage: 2 },
       { x: 1450, y: 685, phase: 4.9, period: 6.8, outage: 1.7 },
       { x: 810, y: 875, phase: 2.2, period: 7.5, outage: 1.7 }
+    ] : index === 3 ? [
+      { x: 170, y: 80, phase: 1.4, period: 7.2, outage: 2.4 },
+      { x: 650, y: 145, phase: 3.7, period: 6.4, outage: 2 },
+      { x: 1030, y: 300, phase: 0.6, period: 7.8, outage: 2.3 },
+      { x: 650, y: 760, phase: 4.9, period: 6.8, outage: 2.1 },
+      { x: 1430, y: 650, phase: 2.2, period: 7.5, outage: 2 }
     ] : [];
     game.emergencyZones = index === 1
       ? [{ x: 800, y: 410, radius: 150 }, { x: 1260, y: 700, radius: 145 }]
+      : index === 3
+        ? [{ x: 150, y: 150, radius: 100 }, { x: 820, y: 560, radius: 105 }, { x: 1450, y: 810, radius: 105 }]
+        : [];
+    game.securityLights = index === 3 ? [
+      { x: 355, y: 112, label: "INTAKE EMERGENCY LIGHT", radius: 235, activeUntil: 0, cooldownUntil: 0 },
+      { x: 820, y: 445, label: "RESEARCH EMERGENCY LIGHT", radius: 235, activeUntil: 0, cooldownUntil: 0 },
+      { x: 1435, y: 735, label: "SECURITY EMERGENCY LIGHT", radius: 235, activeUntil: 0, cooldownUntil: 0 }
+    ] : [];
+    game.hidingSpots = index === 3 ? [
+      { x: 460, y: 230, label: "STORAGE LOCKER", occupied: false },
+      { x: 980, y: 625, label: "SECURITY CLOSET", occupied: false },
+      { x: 1435, y: 835, label: "EQUIPMENT CABINET", occupied: false }
+    ] : [];
+    game.distantShadows = index === 3
+      ? [{ x: 720, y: 220, phase: .3 }, { x: 1170, y: 810, phase: 2.1 }]
       : [];
     game.hazard = index === 1
       ? { x: 700, y: 266, w: 200, h: 84, active: false, warningCycle: -1 }
@@ -189,13 +217,13 @@
     game.tutorialStep = level.tutorial ? 0 : 4;
     game.tutorialFlashlightToggledOff = false;
     game.tutorialMoved = 0; game.levelStartScore = 0;
-    game.player = { x: 105, y: 120, vx: 0, vy: 0, facing: 0, lightOn: true, walk: 0 };
+    game.player = { x: 105, y: 120, vx: 0, vy: 0, facing: 0, lightOn: true, walk: 0, hidden: false };
     game.flashlight = { x: game.player.x, y: game.player.y, facing: game.player.facing };
     game.generators = [];
     game.items = [];
     game.enemies = [];
     game.particles = [];
-    game.obstacles = index === 2 ? makeElectricTroubleObstacles() : index <= 1 ? [] : makeObstacles(index);
+    game.obstacles = index === 2 ? makeElectricTroubleObstacles() : index === 3 ? makeShadowsAwakeObstacles() : index <= 1 ? [] : makeObstacles(index);
     game.decor = makeDecor(index);
     game.doors = index >= 3 ? [{ x: 1300, y: 610, w: 30, h: 100, locked: true }] : [];
     game.exit = index === 0
@@ -204,8 +232,10 @@
         ? { door: { x: 780, y: 812, w: 60, h: 18 }, x: 810, y: 910, unlocked: false }
         : index === 2
           ? { door: { x: 1472, y: 855, w: 78, h: 20 }, x: 1510, y: 922, unlocked: false }
+            : index === 3
+              ? { door: { x: 1458, y: 870, w: 112, h: 20 }, x: 1510, y: 924, unlocked: false }
           : null;
-    if (index >= 3) {
+    if (index >= 4) {
       game.obstacles.push(
         { x: 1300, y: 420, w: 300, h: 28 }, { x: 1300, y: 900, w: 300, h: 28 },
         { x: 1570, y: 420, w: 30, h: 508 }, { x: 1300, y: 420, w: 30, h: 185 },
@@ -214,20 +244,27 @@
     }
     const generatorSpots = index === 0 ? [{ x: 480, y: 430 }] : index === 1 ? [
       { x: 800, y: 410 }, { x: 1260, y: 700 }
-    ] : index === 2 ? [{ x: 1205, y: 515 }] : [
+    ] : index === 2 ? [{ x: 1205, y: 515 }] : index === 3 ? [
+      { x: 365, y: 230 }, { x: 815, y: 560 }, { x: 1360, y: 520 }
+    ] : [
       { x: 420, y: 300 }, { x: 1140, y: 255 }, { x: 465, y: 760 },
       { x: 1215, y: 740 }, { x: 820, y: 500 }
     ];
     generatorSpots.slice(0, level.generators).forEach((spot, generatorIndex) => {
       game.generators.push({ ...spot, repaired: false, pulse: Math.random() * Math.PI * 2, id: generatorIndex, style: (index + generatorIndex) % 3 });
     });
+    game.navigation = level.enemies ? buildNavigationMap() : null;
     const kitSpots = index === 0 ? [{ x: 250, y: 220 }] : index === 1
       ? [{ x: 300, y: 120 }, { x: 920, y: 365 }, { x: 1260, y: 630 }]
+      : index === 3
+        ? [{ x: 250, y: 260 }, { x: 720, y: 460 }, { x: 1280, y: 470 }, { x: 1380, y: 780 }]
       : [{ x: 200, y: 155 }, { x: 690, y: 180 }, { x: 1340, y: 340 }, { x: 265, y: 630 }, { x: 940, y: 820 }, { x: 1390, y: 860 }];
     const batterySpots = index === 0
       ? [{ x: 155, y: 165 }, { x: 620, y: 550 }, { x: 810, y: 220 }]
       : index === 1
         ? [{ x: 430, y: 145 }, { x: 1080, y: 365 }, { x: 1450, y: 700 }, { x: 520, y: 900 }]
+        : index === 3
+          ? [{ x: 430, y: 275 }, { x: 900, y: 610 }, { x: 1480, y: 520 }, { x: 760, y: 850 }]
         : index === 2
           ? [{ x: 330, y: 580 }, { x: 1110, y: 590 }, { x: 1450, y: 575 }]
         : [{ x: 285, y: 360 }, { x: 875, y: 290 }, { x: 1080, y: 595 }, { x: 585, y: 850 }, { x: 1450, y: 575 }, { x: 520, y: 910 }, { x: 1510, y: 250 }];
@@ -250,21 +287,46 @@
     }
     if (index >= 3 && index % 2 === 1) addItem("energy", energySpots[(index + 2) % energySpots.length], 1, true);
     if (index >= 4) addItem("supplies", { x: 450 + (index * 97) % 700, y: 150 + (index * 113) % 700 }, 0);
+    if (index === 3) addItem("supplies", { x: 1450, y: 570 }, 0);
     if (index >= 3) {
       addItem("energy", { x: 1390, y: 820 }, 1);
       if (index >= 4) addItem("supplies", { x: 1460, y: 820 }, 1);
     }
-    for (let i = 0; i < level.enemies; i++) {
-      const positions = [{ x: 1450, y: 120 }, { x: 870, y: 180 }, { x: 780, y: 790 }, { x: 1460, y: 850 }, { x: 500, y: 485 }, { x: 1080, y: 500 }];
-      const position = index === 1 ? { x: 1450, y: 420 } : positions[i];
-      const speed = index === 1 ? 25 + Math.random() * 4 : 39 + index * 1.15 + Math.random() * 8;
-      game.enemies.push({ ...position, speed, phase: Math.random() * Math.PI * 2, attack: 0 });
+    if (index === 3) {
+      const routes = [
+        { spawn: { x: 950, y: 215 }, patrol: [{ x: 930, y: 100 }, { x: 760, y: 180 }, { x: 970, y: 280 }] },
+        { spawn: { x: 700, y: 850 }, patrol: [{ x: 590, y: 780 }, { x: 720, y: 920 }, { x: 850, y: 870 }] },
+        { spawn: { x: 1450, y: 535 }, patrol: [{ x: 1410, y: 470 }, { x: 1500, y: 610 }, { x: 1380, y: 620 }] }
+      ];
+      routes.forEach((route, i) => game.enemies.push({
+        ...route.spawn, patrol: route.patrol, patrolIndex: 0, speed: 52 + i * 2,
+        vx: 0, vy: 0, phase: Math.random() * Math.PI * 2, attack: 0,
+        state: "patrol", searchUntil: 0, retreatUntil: 0, stuck: 0
+      }));
+    } else {
+      for (let i = 0; i < level.enemies; i++) {
+        const positions = [{ x: 1450, y: 120 }, { x: 870, y: 180 }, { x: 780, y: 790 }, { x: 1460, y: 850 }, { x: 500, y: 485 }, { x: 1080, y: 500 }];
+        const position = index === 1 ? { x: 1450, y: 420 } : positions[i];
+        const speed = index === 1 ? 25 + Math.random() * 4 : 39 + index * 1.15 + Math.random() * 8;
+        game.enemies.push({
+          ...position, speed, vx: 0, vy: 0, phase: Math.random() * Math.PI * 2, attack: 0,
+          patrol: [
+            { x: position.x, y: position.y },
+            { x: clamp(position.x + 100, 50, game.world.width - 50), y: position.y },
+            { x: position.x, y: clamp(position.y + 90, 50, game.world.height - 50) }
+          ],
+          patrolIndex: 0, state: "patrol", searchUntil: 0, retreatUntil: 0, stuck: 0
+        });
+      }
     }
     showScreen("hud-screen");
     updateHud();
     if (level.tutorial) {
       updateObjective(tutorialObjectives[0]);
       showToast("STATION LOG · Research wing offline. Restore the main generator and reach the exit.");
+    } else if (index === 3) {
+      updateObjective("Explore the security wing · watch the shadow warning");
+      showToast("SECURITY BRIEFING · Red alerts mean the shadow is hunting. Find emergency lights or hide in a locker with E.");
     } else {
       updateObjective(index === 2 ? electricObjectives[0] : level.objective);
       showToast(`${level.zone} · ${level.description}`);
@@ -328,6 +390,30 @@
       { x: 520, y: 410, w: 68, h: 40 }, { x: 738, y: 690, w: 88, h: 52 },
       { x: 1055, y: 405, w: 92, h: 64 }, { x: 1380, y: 420, w: 92, h: 74 },
       { x: 1080, y: 810, w: 96, h: 54 }, { x: 330, y: 780, w: 82, h: 48 }
+    ];
+  }
+  function makeShadowsAwakeWalls() {
+    return [
+      { x: 0, y: 0, w: 1600, h: 24 }, { x: 0, y: 0, w: 24, h: 1000 },
+      { x: 1576, y: 0, w: 24, h: 1000 }, { x: 0, y: 976, w: 1600, h: 24 },
+      { x: 24, y: 340, w: 216, h: 24 }, { x: 360, y: 340, w: 320, h: 24 },
+      { x: 800, y: 340, w: 430, h: 24 }, { x: 1350, y: 340, w: 226, h: 24 },
+      { x: 520, y: 24, w: 24, h: 116 }, { x: 520, y: 252, w: 24, h: 88 },
+      { x: 520, y: 364, w: 24, h: 146 }, { x: 520, y: 620, w: 24, h: 70 },
+      { x: 520, y: 810, w: 24, h: 166 },
+      { x: 1080, y: 24, w: 24, h: 116 }, { x: 1080, y: 252, w: 24, h: 88 },
+      { x: 1080, y: 364, w: 24, h: 126 }, { x: 1080, y: 590, w: 24, h: 170 },
+      { x: 1080, y: 850, w: 24, h: 126 },
+      { x: 24, y: 690, w: 576, h: 24 }, { x: 760, y: 690, w: 420, h: 24 },
+      { x: 1380, y: 690, w: 196, h: 24 }
+    ];
+  }
+  function makeShadowsAwakeObstacles() {
+    return [
+      { x: 95, y: 460, w: 132, h: 62 }, { x: 400, y: 455, w: 74, h: 86 },
+      { x: 610, y: 405, w: 100, h: 44 }, { x: 930, y: 445, w: 72, h: 78 },
+      { x: 1190, y: 405, w: 86, h: 58 }, { x: 1450, y: 440, w: 76, h: 72 },
+      { x: 665, y: 820, w: 92, h: 56 }, { x: 1195, y: 800, w: 94, h: 52 }
     ];
   }
   function makeDarkCorridorFurniture() {
@@ -398,6 +484,10 @@
     if (speed > 2) {
       p.walk += moved * 0.075;
       game.tutorialMoved += moved;
+      if (game.levelIndex === 3 && !p.hidden && game.time >= game.lastFootstep + 1.8) {
+        game.lastFootstep = game.time;
+        game.disturbance = { x: p.x, y: p.y, radius: 210, until: game.time + 1.25 };
+      }
     }
     if (Math.abs(p.vx) < 0.5) p.vx = 0;
     if (Math.abs(p.vy) < 0.5) p.vy = 0;
@@ -471,7 +561,11 @@
     if (game.keys.KeyS || game.keys.ArrowDown) dy += 1;
     if (game.keys.KeyA || game.keys.ArrowLeft) dx -= 1;
     if (game.keys.KeyD || game.keys.ArrowRight) dx += 1;
-    movePlayer(dx, dy, dt);
+    if (game.player.hidden) {
+      game.player.vx = 0;
+      game.player.vy = 0;
+    } else movePlayer(dx, dy, dt);
+    game.damageRecovery = Math.max(0, game.damageRecovery - dt);
     updateFlashlight(dt);
     updateElectricalHazards();
     if (game.state !== "playing") return;
@@ -503,6 +597,16 @@
       const pickupRadius = tutorialBattery ? 40 : 30;
       if (!tutorialBatteryLocked && distance(game.player, item) < pickupRadius) collectItem(item);
     }
+    if (game.escapeActive && !game.escapePressure && game.time >= game.escapeDeadline) {
+      game.escapePressure = true;
+      showToast("LOCKDOWN IN PROGRESS · Emergency lights are fading. Reach the exit!");
+    }
+    for (const light of game.securityLights) {
+      if (light.activeUntil > 0 && game.time >= light.activeUntil) {
+        light.activeUntil = 0;
+        showToast(`${light.label} · temporary illumination ended`);
+      }
+    }
     updateEnemies(dt);
     updateParticles(dt);
     game.generators.forEach((generator) => { generator.pulse += dt * 2.4; });
@@ -521,6 +625,10 @@
       } else if (game.levelIndex === 2) {
         game.electricalStep = 6;
         updateObjective(electricObjectives[6]);
+      } else if (game.levelIndex === 3) {
+        updateObjective(game.escapeActive
+          ? "Emergency grid restored · reach the highlighted exit"
+          : `${game.restored}/${game.generators.length} generators restored · ${game.generators.length - game.restored} remaining`);
       } else {
         updateObjective(`${game.generators.length}/${game.generators.length} generators restored · exit reached`);
       }
@@ -531,35 +639,242 @@
     }
     updateHud();
   }
+  function isSafeLight(point) {
+    return game.emergencyZones.some((zone) => distance(point, zone) < zone.radius * .72);
+  }
+  function hasClearEnemySight(enemy, target) {
+    const length = distance(enemy, target);
+    const steps = Math.ceil(length / 18);
+    for (let i = 1; i < steps; i++) {
+      const ratio = i / steps;
+      if (collides(
+        enemy.x + (target.x - enemy.x) * ratio,
+        enemy.y + (target.y - enemy.y) * ratio,
+        3
+      )) return false;
+    }
+    return true;
+  }
+  function hasClearEnemyPath(x1, y1, x2, y2) {
+    const length = Math.hypot(x2 - x1, y2 - y1);
+    const steps = Math.ceil(length / 10);
+    for (let i = 1; i < steps; i++) {
+      const ratio = i / steps;
+      if (collides(x1 + (x2 - x1) * ratio, y1 + (y2 - y1) * ratio, 11)) return false;
+    }
+    return true;
+  }
+  function buildNavigationMap() {
+    const cellSize = 32;
+    const cols = Math.ceil(game.world.width / cellSize);
+    const rows = Math.ceil(game.world.height / cellSize);
+    const walkable = new Uint8Array(cols * rows);
+    const centers = new Array(cols * rows);
+    for (let y = 0; y < rows; y++) {
+      for (let x = 0; x < cols; x++) {
+        const index = y * cols + x;
+        const center = { x: x * cellSize + cellSize / 2, y: y * cellSize + cellSize / 2 };
+        centers[index] = center;
+        if (!collides(center.x, center.y, 11)) walkable[index] = 1;
+      }
+    }
+    const offsets = [
+      [-1, 0], [1, 0], [0, -1], [0, 1], [-1, -1], [1, -1], [-1, 1], [1, 1],
+      [-2, 0], [2, 0], [0, -2], [0, 2], [-2, -1], [2, -1], [-2, 1], [2, 1],
+      [-1, -2], [1, -2], [-1, 2], [1, 2]
+    ];
+    const edges = Array.from({ length: cols * rows }, () => []);
+    for (let y = 0; y < rows; y++) {
+      for (let x = 0; x < cols; x++) {
+        const index = y * cols + x;
+        if (!walkable[index]) continue;
+        for (const [dx, dy] of offsets) {
+          const nx = x + dx, ny = y + dy;
+          if (nx < 0 || ny < 0 || nx >= cols || ny >= rows) continue;
+          const next = ny * cols + nx;
+          if (walkable[next] && hasClearEnemyPath(centers[index].x, centers[index].y, centers[next].x, centers[next].y)) {
+            edges[index].push(next);
+          }
+        }
+      }
+    }
+    return { cellSize, cols, rows, walkable, centers, edges };
+  }
+  function nearestWalkableCell(point, navigation, maxRadius) {
+    const { cols, rows, cellSize, walkable } = navigation;
+    const baseX = clamp(Math.floor(point.x / cellSize), 0, cols - 1);
+    const baseY = clamp(Math.floor(point.y / cellSize), 0, rows - 1);
+    for (let radius = 0; radius <= maxRadius; radius++) {
+      for (let y = baseY - radius; y <= baseY + radius; y++) {
+        for (let x = baseX - radius; x <= baseX + radius; x++) {
+          if (x < 0 || y < 0 || x >= cols || y >= rows) continue;
+          if (radius && Math.abs(x - baseX) !== radius && Math.abs(y - baseY) !== radius) continue;
+          if (walkable[y * cols + x]) return { x, y };
+        }
+      }
+    }
+    return null;
+  }
+  function findEnemyPath(start, goal) {
+    if (!game.navigation) game.navigation = buildNavigationMap();
+    const navigation = game.navigation;
+    const { cols, rows, edges, centers } = navigation;
+    const startCell = nearestWalkableCell(start, navigation, 2);
+    const goalCell = nearestWalkableCell(goal, navigation, 4);
+    if (!startCell || !goalCell) return [];
+    const startIndex = startCell.y * cols + startCell.x;
+    const goalIndex = goalCell.y * cols + goalCell.x;
+    if (startIndex === goalIndex) return [];
+    const previous = new Int32Array(cols * rows);
+    previous.fill(-2);
+    previous[startIndex] = -1;
+    const queue = new Int32Array(cols * rows);
+    let head = 0, tail = 0;
+    queue[tail++] = startIndex;
+    while (head < tail && previous[goalIndex] === -2) {
+      const current = queue[head++];
+      for (const next of edges[current]) {
+        if (previous[next] !== -2) continue;
+        previous[next] = current;
+        queue[tail++] = next;
+      }
+    }
+    if (previous[goalIndex] === -2) return [];
+    const path = [];
+    for (let node = goalIndex; node !== startIndex; node = previous[node]) {
+      path.push(centers[node]);
+    }
+    path.reverse();
+    return path;
+  }
+  function moveEnemy(enemy, target, speed, dt) {
+    if (!enemy.path || game.time >= enemy.nextPathAt ||
+        !enemy.pathGoal || distance(enemy.pathGoal, target) > 46) {
+      enemy.path = findEnemyPath(enemy, target);
+      enemy.pathGoal = { x: target.x, y: target.y };
+      enemy.nextPathAt = game.time + .72;
+    }
+    while (enemy.path && enemy.path.length && distance(enemy, enemy.path[0]) < 9) enemy.path.shift();
+    const waypoint = enemy.path && enemy.path.length ? enemy.path[0] : target;
+    const dx = waypoint.x - enemy.x, dy = waypoint.y - enemy.y;
+    const length = Math.hypot(dx, dy);
+    if (length < 1) return;
+    const step = Math.min(length, speed * dt);
+    const nextX = enemy.x + dx / length * step;
+    const nextY = enemy.y + dy / length * step;
+    let moved = false;
+    if (!collides(nextX, enemy.y, 11)) { enemy.x = nextX; moved = true; }
+    if (!collides(enemy.x, nextY, 11)) { enemy.y = nextY; moved = true; }
+    enemy.stuck = moved ? 0 : (enemy.stuck || 0) + dt;
+    if (enemy.stuck > .8) {
+      enemy.path = null;
+      enemy.nextPathAt = 0;
+      enemy.stuck = 0;
+    }
+  }
   function updateEnemies(dt) {
     const intensity = game.darkness / 100;
-    const levelTwo = game.levelIndex === 1;
-    const inEmergencyZone = (point) => levelTwo && game.emergencyZones.some((zone) => distance(point, zone) < zone.radius * .82);
+    const playerSafe = isSafeLight(game.player);
+    const hidden = game.player.hidden;
+    let closest = Infinity;
     for (const enemy of game.enemies) {
       enemy.phase += dt * (1.2 + intensity);
       enemy.attack = Math.max(0, enemy.attack - dt);
-      const range = levelTwo ? 330 + intensity * 140 : 480 + intensity * 290;
       const d = distance(enemy, game.player);
-      if (d < range) {
-        const speed = enemy.speed * (levelTwo ? .48 + intensity * .2 : 0.62 + intensity * 0.8);
-        const vx = (game.player.x - enemy.x) / Math.max(d, 1);
-        const vy = (game.player.y - enemy.y) / Math.max(d, 1);
-        const nx = enemy.x + vx * speed * dt, ny = enemy.y + vy * speed * dt;
-        if (!inEmergencyZone(enemy) && !inEmergencyZone({ x: nx, y: enemy.y }) && !collides(nx, enemy.y, 13)) enemy.x = nx;
-        if (!inEmergencyZone(enemy) && !inEmergencyZone({ x: enemy.x, y: ny }) && !collides(enemy.x, ny, 13)) enemy.y = ny;
+      closest = Math.min(closest, d);
+      const activeSecurityLight = game.securityLights.find((light) =>
+        light.activeUntil > game.time && distance(enemy, light) < light.radius);
+      const safeZone = game.emergencyZones.find((zone) =>
+        distance(enemy, zone) < zone.radius * .72 ||
+        (distance(game.player, zone) < zone.radius * .72 && distance(enemy, zone) < zone.radius * 1.35));
+
+      if (activeSecurityLight || safeZone) {
+        const source = activeSecurityLight || safeZone;
+        const angle = Math.atan2(enemy.y - source.y, enemy.x - source.x) || enemy.phase;
+        const newTargetX = clamp(source.x + Math.cos(angle) * (activeSecurityLight ? source.radius + 55 : source.radius + 65), 42, game.world.width - 42);
+        const newTargetY = clamp(source.y + Math.sin(angle) * (activeSecurityLight ? source.radius + 55 : source.radius + 65), 42, game.world.height - 42);
+        if (enemy.state !== "retreat" || !enemy.target ||
+            Math.hypot(enemy.target.x - newTargetX, enemy.target.y - newTargetY) > 24) enemy.path = null;
+        enemy.state = "retreat";
+        enemy.retreatUntil = Math.max(enemy.retreatUntil || 0, game.time + 2.2);
+        enemy.target = { x: newTargetX, y: newTargetY };
+      } else if (enemy.state === "retreat" && game.time < enemy.retreatUntil) {
+        enemy.target = enemy.target || enemy.patrol[enemy.patrolIndex];
+      } else if (hidden) {
+        if (enemy.state === "chase") {
+          enemy.state = "search";
+          enemy.searchUntil = game.time + 3.2;
+        }
+      } else {
+        const visible = d < 185 + intensity * 160 + (game.player.lightOn && game.battery > 0 ? 65 : 0) &&
+          hasClearEnemySight(enemy, game.player);
+        if (!playerSafe && visible) {
+          enemy.state = "chase";
+          enemy.lastSeen = { x: game.player.x, y: game.player.y };
+          enemy.searchUntil = game.time + 3.5;
+        } else if (!playerSafe && game.disturbance && game.disturbance.until > game.time &&
+          distance(enemy, game.disturbance) < game.disturbance.radius &&
+          enemy.state !== "chase") {
+          enemy.state = "investigate";
+          enemy.lastSeen = { x: game.disturbance.x, y: game.disturbance.y };
+        } else if (enemy.state === "chase" && (!visible || playerSafe)) {
+          enemy.state = "search";
+          enemy.searchUntil = game.time + 3.5;
+        } else if (enemy.state === "investigate" && (!enemy.lastSeen || distance(enemy, enemy.lastSeen) < 22 ||
+          !game.disturbance || game.disturbance.until <= game.time)) {
+          enemy.state = "search";
+          enemy.searchUntil = game.time + 2.2;
+        } else if (enemy.state === "search" && game.time >= enemy.searchUntil) {
+          enemy.state = "patrol";
+          enemy.path = null;
+        }
       }
-      if (d < 26 && enemy.attack === 0 && !inEmergencyZone(game.player)) {
-        enemy.attack = levelTwo ? 1.6 : 1.1;
-        game.health = Math.max(0, game.health - (levelTwo ? 5 : 8 + game.levelIndex * 0.8));
+
+      if (enemy.state === "retreat" && game.time >= enemy.retreatUntil &&
+          !game.securityLights.some((light) => light.activeUntil > game.time && distance(enemy, light) < light.radius)) {
+        enemy.state = "search";
+        enemy.searchUntil = game.time + 1.8;
+        enemy.path = null;
+      }
+      let target;
+      if (enemy.state === "chase") target = game.player;
+      else if (enemy.state === "investigate" || enemy.state === "search") target = enemy.lastSeen || enemy.patrol[enemy.patrolIndex];
+      else if (enemy.state === "retreat") target = enemy.target || enemy.patrol[enemy.patrolIndex];
+      else {
+        target = enemy.patrol[enemy.patrolIndex];
+        if (distance(enemy, target) < 18) {
+          enemy.patrolIndex = (enemy.patrolIndex + 1) % enemy.patrol.length;
+          enemy.path = null;
+          target = enemy.patrol[enemy.patrolIndex];
+        }
+      }
+      const speed = enemy.speed * (.72 + intensity * .58) *
+        (enemy.state === "retreat" ? 1.24 : enemy.state === "patrol" ? .75 : 1) *
+        (game.escapePressure ? 1.15 : 1);
+      moveEnemy(enemy, target, speed, dt);
+
+      if (!hidden && !playerSafe && d < 26 && enemy.attack === 0 && game.damageRecovery <= 0) {
+        enemy.attack = game.levelIndex === 1 ? 1.6 : 1.15;
+        game.damageRecovery = 1.25;
+        game.health = Math.max(0, game.health - (game.levelIndex === 1 ? 5 : game.levelIndex === 3 ? 12 : 8 + game.levelIndex * .8));
+        const knockback = Math.atan2(game.player.y - enemy.y, game.player.x - enemy.x);
+        game.player.vx = Math.cos(knockback) * 175;
+        game.player.vy = Math.sin(knockback) * 175;
         if (settings.shake) game.shake = 4;
-        burst(game.player.x, game.player.y, "#ff7188", 5);
-        showToast("A shadow found you · keep moving!");
+        burst(game.player.x, game.player.y, "#ff7188", 8);
+        activateAudioHook(180, .16, "square");
+        showToast(game.levelIndex === 3 ? "SHADOW STRIKE · Recovery active · reach a light or hide!" : "A shadow found you · keep moving!");
         if (game.health <= 25 && !game.lowHealthWarned) {
           game.lowHealthWarned = true;
           showToast("LOW HEALTH · Find emergency supplies and keep moving");
         } else if (game.health > 35) game.lowHealthWarned = false;
         if (game.health <= 0) finishLevel(false);
       }
+    }
+    game.enemyWarning = closest < 300 ? closest : Infinity;
+    if (game.enemyWarning < 250 && game.time >= game.enemyWarningCooldown) {
+      game.enemyWarningCooldown = game.time + 5;
+      activateAudioHook(105, .13, "sine");
     }
   }
   function updateParticles(dt) {
@@ -574,6 +889,10 @@
   }
   function interact() {
     if (game.state !== "playing") return;
+    if (game.levelIndex === 3 && game.player.hidden) {
+      interactWithSecurityWing();
+      return;
+    }
     const level = LEVELS[game.levelIndex];
     const item = game.items.find((candidate) => distance(game.player, candidate) < 48 &&
       !(level.tutorial && candidate.type === "battery" && game.tutorialStep < 2));
@@ -586,6 +905,7 @@
       }
       game.inventory.keycards--;
       door.locked = false;
+      invalidateNavigation();
       game.score += 150;
       burst(door.x + door.w / 2, door.y + door.h / 2, "#ffd46e", 18);
       activateAudioHook(650, .2);
@@ -598,6 +918,9 @@
       interactWithElectricalNetwork();
       return;
     }
+    if (game.levelIndex === 3) {
+      if (interactWithSecurityWing()) return;
+    }
     const generator = game.generators.find((g) => !g.repaired && distance(game.player, g) < GENERATOR_INTERACT_RADIUS);
     if (!generator) { showToast("No nearby item or generator to interact with."); return; }
     if (level.tutorial && game.tutorialStep !== 4 && game.tutorialStep !== 5) {
@@ -606,6 +929,53 @@
     }
     if (game.kits <= 0) { showToast("No repair kits. Find a glowing blue supply crate."); return; }
     beginGeneratorRepair(generator);
+  }
+  function interactWithSecurityWing() {
+    if (game.player.hidden) {
+      game.player.hidden = false;
+      game.hidingSpots.forEach((spot) => { spot.occupied = false; });
+      game.player.vx = 0;
+      game.player.vy = 0;
+      showToast("You left the hiding place · stay alert");
+      updateHud();
+      return true;
+    }
+    const nearbyLight = game.securityLights
+      .filter((light) => distance(game.player, light) < 70)
+      .sort((a, b) => distance(game.player, a) - distance(game.player, b))[0];
+    if (nearbyLight) {
+      if (nearbyLight.activeUntil > game.time) {
+        nearbyLight.activeUntil = 0;
+        showToast(`${nearbyLight.label} switched off`);
+      } else if (nearbyLight.cooldownUntil > game.time) {
+        showToast(`${nearbyLight.label} recharging · wait ${Math.ceil(nearbyLight.cooldownUntil - game.time)}s`);
+      } else {
+        nearbyLight.activeUntil = game.time + 12;
+        nearbyLight.cooldownUntil = game.time + 28;
+        game.disturbance = { x: nearbyLight.x, y: nearbyLight.y, radius: 340, until: game.time + 2.5 };
+        game.score += 50;
+        burst(nearbyLight.x, nearbyLight.y, "#87d9ff", 14);
+        activateAudioHook(720, .2, "triangle");
+        showToast(`${nearbyLight.label} online · 12 seconds of bright safe light`);
+      }
+      updateHud();
+      return true;
+    }
+    const nearbyHidingSpot = game.hidingSpots.find((spot) => distance(game.player, spot) < 52);
+    if (nearbyHidingSpot) {
+      game.player.hidden = true;
+      game.player.x = nearbyHidingSpot.x;
+      game.player.y = nearbyHidingSpot.y;
+      game.player.vx = 0;
+      game.player.vy = 0;
+      game.player.lightOn = false;
+      nearbyHidingSpot.occupied = true;
+      game.hidingSpots.forEach((spot) => { if (spot !== nearbyHidingSpot) spot.occupied = false; });
+      showToast(`Hidden in ${nearbyHidingSpot.label} · enemies will search nearby`);
+      updateHud();
+      return true;
+    }
+    return false;
   }
   function interactWithElectricalNetwork() {
     const nearbySwitch = game.electricalSwitches.find((item) =>
@@ -955,7 +1325,7 @@
     showScreen("hud-screen");
     if (game.levelIndex === 0) {
       game.stationPowerTarget = 1;
-      if (game.exit) game.exit.unlocked = true;
+      if (game.exit) { game.exit.unlocked = true; invalidateNavigation(); }
       setTutorialStep(6);
       showToast("MAIN GENERATOR ONLINE · Room lights restoring · Emergency exit unlocked");
       updateHud();
@@ -964,7 +1334,7 @@
     if (game.levelIndex === 1) {
       game.stationPowerTarget = game.restored / game.generators.length;
       if (game.restored >= game.generators.length) {
-        if (game.exit) game.exit.unlocked = true;
+        if (game.exit) { game.exit.unlocked = true; invalidateNavigation(); }
         game.score += 300;
         updateObjective("2/2 backup generators online · reach the emergency exit");
         showToast("BACKUP GRID RESTORED · +300 BONUS · Emergency exit unlocked");
@@ -980,6 +1350,31 @@
       game.electricalStep = 4;
       updateObjective(electricObjectives[4]);
       showToast("MAIN GENERATOR ONLINE · Activate the final control switch");
+      updateHud();
+      return;
+    }
+    if (game.levelIndex === 3) {
+      game.stationPowerTarget = game.restored / game.generators.length;
+      game.disturbance = { x: generator.x, y: generator.y, radius: 300, until: game.time + 3 };
+      if (game.restored >= game.generators.length) {
+        game.escapeActive = true;
+        game.escapeDeadline = game.time + 45;
+        game.exit.unlocked = true;
+        invalidateNavigation();
+        game.securityLights.forEach((light) => {
+          light.activeUntil = Math.max(light.activeUntil, game.time + 9);
+          light.cooldownUntil = Math.max(light.cooldownUntil, game.time + 28);
+        });
+        game.score += 300;
+        burst(game.exit.x, game.exit.y, "#75d9ff", 28);
+        updateObjective("EMERGENCY GRID RESTORED · reach the highlighted exit");
+        showToast("ALL GENERATORS ONLINE · Emergency lights engaged · Escape to the exit!");
+        activateAudioHook(820, .32, "triangle");
+      } else {
+        const remaining = game.generators.length - game.restored;
+        updateObjective(`${game.restored}/${game.generators.length} generators restored · ${remaining} remaining`);
+        showToast(`GENERATOR ${game.restored}/${game.generators.length} ONLINE · ${remaining} area${remaining === 1 ? "" : "s"} still dark`);
+      }
       updateHud();
       return;
     }
@@ -1006,7 +1401,9 @@
       game.score += mission + efficiency + exploration + survival;
       updateObjective(game.levelIndex === 2
         ? electricObjectives[6]
-        : `${game.generators.length}/${game.generators.length} generators restored · mission complete`);
+        : game.levelIndex === 3
+          ? "Emergency grid restored · mission complete"
+          : `${game.generators.length}/${game.generators.length} generators restored · mission complete`);
       if (game.exit) burst(game.exit.x, game.exit.y, "#ffe17b", 48);
     } else {
       game.bonusSummary = { mission: 0, efficiency: 0, exploration: 0, survival: 0, stars: 0 };
@@ -1023,6 +1420,8 @@
         ? `You brought the research station back online and reached the exit in ${formatTime(game.time)}.`
         : game.levelIndex === 2
           ? `You repaired both cable panels, restored the main generator, and powered the control room in ${formatTime(game.time)}.`
+          : game.levelIndex === 3
+            ? `You restored all three security-wing generators, activated emergency lighting, and escaped in ${formatTime(game.time)}.`
         : `${LEVELS[game.levelIndex].name} restored · ${game.generators.length}/${game.generators.length} objectives complete in ${formatTime(game.time)}.`
       : "The shadows caught up. Regroup, collect supplies, and try the sector again.";
     $("result-score").textContent = formattedScore(game.score);
@@ -1065,8 +1464,21 @@
     const batteryDescription = `Flashlight battery ${Math.ceil(game.battery)} percent`;
     if ($("battery-value").getAttribute("aria-label") !== batteryDescription) $("battery-value").setAttribute("aria-label", batteryDescription);
     $("darkness-value").textContent = `${Math.floor(game.darkness)}%`;
-    const threat = game.enemies.length ? clamp(Math.round(game.darkness * .7 + game.levelIndex * 4), 0, 100) : Math.floor(game.darkness * .15);
+    const enemyDistance = Number.isFinite(game.enemyWarning) ? game.enemyWarning : 999;
+    const threat = game.enemies.length
+      ? clamp(Math.round(game.darkness * .52 + game.levelIndex * 4 + Math.max(0, 260 - enemyDistance) * .12), 0, 100)
+      : Math.floor(game.darkness * .15);
     $("threat-value").textContent = threat < 28 ? "LOW" : threat < 62 ? "ELEVATED" : "HIGH";
+    $("enemy-warning").classList.toggle("visible", game.levelIndex === 3 && game.state === "playing" && enemyDistance < 270);
+    $("enemy-warning").classList.toggle("critical", enemyDistance < 120 && !game.player.hidden);
+    $("enemy-warning").classList.toggle("hidden-safe", Boolean(game.player.hidden));
+    $("enemy-warning").textContent = game.player.hidden
+      ? "HIDDEN · STAY QUIET"
+      : isSafeLight(game.player) ? "ILLUMINATED SAFE ZONE"
+        : enemyDistance < 120 ? "SHADOW CLOSE · MOVE OR HIDE"
+          : "SHADOW ACTIVITY NEARBY";
+    $("enemy-warning").setAttribute("aria-label", $("enemy-warning").textContent);
+    $("health-meter").classList.toggle("recovering", game.damageRecovery > 0);
     $("kit-count").textContent = String(game.kits);
     $("hud-battery-count").textContent = String(game.inventory.batteries);
     $("hud-energy-count").textContent = String(game.inventory.energyCells);
@@ -1116,8 +1528,12 @@
     const nearbyElectricalSwitch = game.state === "playing" && game.electricalSwitches.find((item) =>
       distance(game.player, item) < GENERATOR_INTERACT_RADIUS);
     const nearbyExit = game.state === "playing" && game.exit && game.exit.unlocked && distance(game.player, game.exit) < 55;
+    const nearbySecurityLight = game.state === "playing" && game.levelIndex === 3 &&
+      game.securityLights.find((light) => distance(game.player, light) < 70);
+    const nearbyHidingSpot = game.state === "playing" && game.levelIndex === 3 && !game.player.hidden &&
+      game.hidingSpots.find((spot) => distance(game.player, spot) < 52);
     const prompt = $("interaction-prompt");
-    prompt.classList.toggle("visible", Boolean(nearbyItem || nearbyDoor || nearbyGenerator || nearbyElectricalStation || nearbyElectricalSwitch || nearbyExit));
+    prompt.classList.toggle("visible", Boolean(game.player.hidden || nearbyItem || nearbyDoor || nearbyGenerator || nearbyElectricalStation || nearbyElectricalSwitch || nearbyExit || nearbySecurityLight || nearbyHidingSpot));
     if (nearbyItem) $("interaction-label").textContent = `COLLECT ${nearbyItem.type === "kit" ? "REPAIR KIT" : nearbyItem.type === "energy" ? "ENERGY CELL" : nearbyItem.type === "keycard" ? "KEYCARD" : nearbyItem.type === "fuse" ? "SPARE FUSE" : nearbyItem.type === "supplies" ? "EMERGENCY SUPPLIES" : "BATTERY PACK"}`;
     else if (nearbyDoor) $("interaction-label").textContent = "USE KEYCARD · VAULT DOOR";
     else if (nearbyElectricalSwitch) $("interaction-label").textContent = nearbyElectricalSwitch.final
@@ -1126,6 +1542,9 @@
     else if (nearbyElectricalStation) $("interaction-label").textContent = `REPAIR ${game.electricalStations.find((item) => !item.repaired && distance(game.player, item) < GENERATOR_INTERACT_RADIUS).label}`;
     else if (nearbyGenerator) $("interaction-label").textContent = "REPAIR GENERATOR";
     else if (nearbyExit) $("interaction-label").textContent = "EMERGENCY EXIT · STEP INSIDE";
+    else if (nearbySecurityLight) $("interaction-label").textContent = nearbySecurityLight.activeUntil > game.time ? `DEACTIVATE ${nearbySecurityLight.label}` : `ACTIVATE ${nearbySecurityLight.label}`;
+    else if (game.player.hidden) $("interaction-label").textContent = "LEAVE HIDING PLACE";
+    else if (nearbyHidingSpot) $("interaction-label").textContent = `HIDE IN ${nearbyHidingSpot.label}`;
     else $("interaction-label").textContent = "INTERACT";
   }
   function renderInventory() {
@@ -1176,6 +1595,7 @@
     drawFirstSparkStation();
     drawDarkCorridorStation();
     drawElectricTroubleStation();
+    drawShadowsAwakeStation();
     drawDoors();
     drawExit();
     drawItems();
@@ -1495,6 +1915,95 @@
       game.exit.unlocked ? "#66efc3" : "#ffbd68");
     ctx.restore();
   }
+  function drawShadowsAwakeStation() {
+    if (game.levelIndex !== 3) return;
+    ctx.save();
+    for (const wall of game.walls) {
+      ctx.fillStyle = "rgba(0,0,0,.42)"; ctx.fillRect(wall.x + 5, wall.y + 6, wall.w, wall.h);
+      ctx.fillStyle = "#222d43"; ctx.fillRect(wall.x, wall.y, wall.w, wall.h);
+      ctx.strokeStyle = "rgba(123,158,196,.34)"; ctx.lineWidth = 1.5;
+      ctx.strokeRect(wall.x + .5, wall.y + .5, wall.w - 1, wall.h - 1);
+      if (wall.w > wall.h && wall.w > 150) {
+        ctx.fillStyle = "rgba(93,131,172,.35)";
+        for (let x = wall.x + 10; x < wall.x + wall.w - 8; x += 42) ctx.fillRect(x, wall.y + 5, 16, 2);
+      }
+    }
+    ctx.strokeStyle = "rgba(88,128,171,.14)"; ctx.lineWidth = 1;
+    for (let x = 56; x < game.world.width; x += 128) {
+      ctx.beginPath(); ctx.moveTo(x, 25); ctx.lineTo(x, 975); ctx.stroke();
+    }
+    for (const monitor of [{ x: 290, y: 80 }, { x: 700, y: 440 }, { x: 1190, y: 755 }]) {
+      ctx.fillStyle = "rgba(0,0,0,.34)"; roundedRect(monitor.x - 33, monitor.y - 22, 66, 44, 4); ctx.fill();
+      ctx.fillStyle = "#111a2b"; roundedRect(monitor.x - 35, monitor.y - 25, 66, 44, 4); ctx.fill();
+      ctx.strokeStyle = "rgba(95,154,204,.42)"; ctx.lineWidth = 1.5; roundedRect(monitor.x - 35, monitor.y - 25, 66, 44, 4); ctx.stroke();
+      ctx.fillStyle = "rgba(56,104,144,.4)"; ctx.fillRect(monitor.x - 27, monitor.y - 17, 50, 26);
+      ctx.strokeStyle = "rgba(115,207,255,.55)"; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(monitor.x - 24, monitor.y + 2); ctx.lineTo(monitor.x - 13, monitor.y - 6);
+      ctx.lineTo(monitor.x - 3, monitor.y + 1); ctx.lineTo(monitor.x + 8, monitor.y - 11);
+      ctx.lineTo(monitor.x + 20, monitor.y - 7); ctx.stroke();
+      ctx.fillStyle = game.time % 2 < 1 ? "#ff586b" : "#ffd46e";
+      ctx.shadowColor = ctx.fillStyle; ctx.shadowBlur = 7;
+      ctx.beginPath(); ctx.arc(monitor.x + 27, monitor.y - 17, 2.5, 0, Math.PI * 2); ctx.fill(); ctx.shadowBlur = 0;
+    }
+    for (const zone of game.emergencyZones) {
+      const pulse = .9 + Math.sin(game.time * 2.2 + zone.x) * .1;
+      ctx.fillStyle = "rgba(77,186,255,.055)";
+      ctx.beginPath(); ctx.arc(zone.x, zone.y, zone.radius * .72 * pulse, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = "rgba(99,204,255,.58)"; ctx.lineWidth = 2; ctx.setLineDash([6, 8]);
+      ctx.beginPath(); ctx.arc(zone.x, zone.y, zone.radius * .72, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle = "rgba(117,221,255,.8)"; ctx.shadowColor = "#62caff"; ctx.shadowBlur = 12;
+      ctx.beginPath(); ctx.arc(zone.x, zone.y, 4, 0, Math.PI * 2); ctx.fill(); ctx.shadowBlur = 0;
+    }
+    for (const light of game.securityLights) {
+      const active = light.activeUntil > game.time;
+      const cooling = light.cooldownUntil > game.time && !active;
+      const color = active ? "#8de8ff" : cooling ? "#66778e" : "#ffc96e";
+      ctx.fillStyle = "rgba(0,0,0,.36)"; roundedRect(light.x - 21, light.y - 15, 42, 30, 4); ctx.fill();
+      ctx.fillStyle = "#172437"; roundedRect(light.x - 23, light.y - 17, 42, 30, 4); ctx.fill();
+      ctx.strokeStyle = color; ctx.lineWidth = 1.5; ctx.shadowColor = color; ctx.shadowBlur = active ? 16 : 5;
+      roundedRect(light.x - 23, light.y - 17, 42, 30, 4); ctx.stroke(); ctx.shadowBlur = 0;
+      ctx.fillStyle = active ? "#b4f1ff" : cooling ? "#718096" : "#d9a74f";
+      ctx.fillRect(light.x - 14, light.y - 8, 24, 5);
+      ctx.fillStyle = active ? "#65dfff" : "#ff605e";
+      ctx.beginPath(); ctx.arc(light.x + 13, light.y + 7, 3, 0, Math.PI * 2); ctx.fill();
+      if (active) {
+        ctx.strokeStyle = `rgba(111,221,255,${.28 + Math.sin(game.time * 8) * .08})`;
+        ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(light.x, light.y, light.radius, 0, Math.PI * 2); ctx.stroke();
+      }
+      drawStationLabel(light.x, light.y + 28,
+        active ? `${light.label} · ON` : cooling ? `${light.label} · RECHARGING` : light.label, color);
+    }
+    for (const spot of game.hidingSpots) {
+      ctx.fillStyle = "rgba(0,0,0,.4)"; roundedRect(spot.x - 23, spot.y - 19, 46, 38, 4); ctx.fill();
+      ctx.fillStyle = "#172236"; roundedRect(spot.x - 26, spot.y - 22, 46, 38, 4); ctx.fill();
+      ctx.strokeStyle = spot.occupied ? "#70e5c4" : "#8295ae"; ctx.lineWidth = 1.5;
+      roundedRect(spot.x - 26, spot.y - 22, 46, 38, 4); ctx.stroke();
+      ctx.strokeStyle = "rgba(156,180,210,.48)"; ctx.beginPath(); ctx.moveTo(spot.x - 4, spot.y - 18); ctx.lineTo(spot.x - 4, spot.y + 12); ctx.stroke();
+      ctx.fillStyle = "#ffc96e"; ctx.beginPath(); ctx.arc(spot.x + 11, spot.y - 3, 2, 0, Math.PI * 2); ctx.fill();
+      drawStationLabel(spot.x, spot.y + 25, spot.label + " · E TO HIDE", spot.occupied ? "#70e5c4" : "#bdcbe0");
+    }
+    for (const shadow of game.distantShadows) {
+      const sway = Math.sin(game.time * 1.8 + shadow.phase) * 20;
+      const fade = .08 + Math.abs(Math.sin(game.time * .8 + shadow.phase)) * .12;
+      ctx.save(); ctx.globalAlpha = fade; ctx.fillStyle = "#050610"; ctx.shadowColor = "#9272cf"; ctx.shadowBlur = 18;
+      ctx.beginPath(); ctx.ellipse(shadow.x + sway, shadow.y, 11, 27 + Math.sin(game.time * 2 + shadow.phase) * 4, sway * .01, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = "#9e79ff"; ctx.shadowBlur = 8; ctx.fillRect(shadow.x + sway - 4, shadow.y - 6, 2, 2); ctx.fillRect(shadow.x + sway + 3, shadow.y - 6, 2, 2);
+      ctx.restore();
+    }
+    drawStationLabel(115, 82, "START · SECURITY INTAKE", "#a9d8ff");
+    drawStationLabel(365, 180, "GENERATOR 01 · INTAKE", "#a9d8ff");
+    drawStationLabel(815, 510, "GENERATOR 02 · RESEARCH", "#a9d8ff");
+    drawStationLabel(1360, 470, "GENERATOR 03 · SECURITY", "#a9d8ff");
+    drawStationLabel(game.exit.x, game.exit.y + 34,
+      game.exit.unlocked ? "ESCAPE EXIT · OPEN" : "ESCAPE EXIT · LOCKED",
+      game.exit.unlocked ? "#70e5c4" : "#ffbd68");
+    if (game.escapeActive) {
+      ctx.strokeStyle = `rgba(104,224,255,${.55 + Math.sin(game.time * 5) * .22})`;
+      ctx.lineWidth = 3; ctx.setLineDash([9, 8]); ctx.lineDashOffset = -game.time * 30;
+      ctx.beginPath(); ctx.moveTo(1360, 520); ctx.lineTo(1360, 690); ctx.lineTo(1510, 690); ctx.lineTo(1510, 924); ctx.stroke();
+    }
+    ctx.restore();
+  }
   function drawElectricWirePaths(glowOnly) {
     const isolators = game.electricalSwitches;
     const paths = [
@@ -1681,20 +2190,34 @@
   }
   function drawEnemies() {
     for (const e of game.enemies) {
-      const wobble = Math.sin(e.phase * 2) * 3;
+      const wobble = Math.sin(e.phase * 2) * 4;
+      const color = e.state === "retreat" ? "#66dcff" : e.state === "chase" ? "#ff607b" :
+        e.state === "investigate" || e.state === "search" ? "#ffc86b" : "#b47cff";
       ctx.save(); ctx.translate(e.x, e.y);
-      ctx.globalAlpha = .2; ctx.fillStyle = "#b74bff"; ctx.beginPath(); ctx.arc(0, 0, 24, 0, Math.PI * 2); ctx.fill();
-      ctx.globalAlpha = .9; ctx.fillStyle = "#161324"; ctx.beginPath(); ctx.ellipse(0, 0, 12, 16 + wobble * .2, 0, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = "#31203e"; ctx.beginPath(); ctx.moveTo(-8, 4); ctx.lineTo(-14, 17); ctx.lineTo(-3, 13); ctx.closePath(); ctx.fill();
-      ctx.beginPath(); ctx.moveTo(8, 4); ctx.lineTo(14, 17); ctx.lineTo(3, 13); ctx.closePath(); ctx.fill();
-      ctx.fillStyle = "#ff7189"; ctx.shadowColor = "#ff466d"; ctx.shadowBlur = 8;
-      ctx.fillRect(-6, -4, 3, 2); ctx.fillRect(3, -4, 3, 2);
+      ctx.globalAlpha = e.state === "retreat" ? .2 : .16 + Math.sin(e.phase * 3) * .04;
+      ctx.fillStyle = color; ctx.shadowColor = color; ctx.shadowBlur = 22;
+      ctx.beginPath(); ctx.ellipse(0, 2, 23 + Math.sin(e.phase) * 2, 29 + wobble, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.shadowBlur = 0; ctx.globalAlpha = .9;
+      ctx.fillStyle = "#100e1b"; ctx.beginPath(); ctx.ellipse(0, -1, 13, 19 + wobble * .35, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = "#211a32"; ctx.beginPath(); ctx.ellipse(0, 4, 10, 15, Math.sin(e.phase) * .08, 0, Math.PI * 2); ctx.fill();
+      for (let tendril = -1; tendril <= 1; tendril += 2) {
+        ctx.strokeStyle = "#30203e"; ctx.lineWidth = 3; ctx.lineCap = "round";
+        ctx.beginPath(); ctx.moveTo(tendril * 7, 7); ctx.quadraticCurveTo(tendril * (16 + wobble), 12, tendril * (10 + wobble), 25); ctx.stroke();
+        ctx.fillStyle = "#30203e"; ctx.beginPath();
+        ctx.moveTo(tendril * 8, 8); ctx.lineTo(tendril * (15 + wobble), 23); ctx.lineTo(tendril * (3 + wobble * .2), 18); ctx.closePath(); ctx.fill();
+      }
+      ctx.fillStyle = color; ctx.shadowColor = color; ctx.shadowBlur = 10;
+      ctx.beginPath(); ctx.ellipse(-4.5, -4, 2.4, 1.8, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(4.5, -4, 2.4, 1.8, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = `rgba(218,204,255,${.35 + Math.sin(e.phase * 2) * .15})`; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.arc(0, -1, 21 + Math.sin(e.phase * 2) * 2, Math.PI * 1.05, Math.PI * 1.95); ctx.stroke();
       ctx.restore();
     }
   }
   function drawPlayer() {
     const p = game.player;
-    if (!p) return;
+    if (!p || p.hidden) return;
     ctx.save(); ctx.translate(p.x, p.y);
     const moving = Math.hypot(p.vx, p.vy) > 8;
     const stride = moving ? Math.sin(p.walk) * 3 : 0;
@@ -1776,6 +2299,13 @@
       const x = corridorLight.x - c.x, y = corridorLight.y - c.y;
       if (x > -100 && y > -100 && x < w + 100 && y < h + 100) eraseDarkness(x, y, 100, .76);
     }
+    for (const light of game.securityLights) {
+      if (light.activeUntil <= game.time) continue;
+      const x = light.x - c.x, y = light.y - c.y;
+      if (x > -light.radius && y > -light.radius && x < w + light.radius && y < h + light.radius) {
+        eraseDarkness(x, y, light.radius, .98);
+      }
+    }
     if (game.levelIndex === 2) {
       for (const station of game.electricalStations) {
         eraseDarkness(station.x - c.x, station.y - c.y, station.repaired ? 88 : 62, .8);
@@ -1843,6 +2373,16 @@
       glow.addColorStop(0, `rgba(129,214,245,${.22 * flicker})`);
       glow.addColorStop(.35, `rgba(96,182,225,${.09 * flicker})`);
       glow.addColorStop(1, "rgba(96,182,225,0)");
+      ctx.fillStyle = glow; ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+    }
+    for (const light of game.securityLights) {
+      if (light.activeUntil <= game.time) continue;
+      const x = light.x - c.x, y = light.y - c.y, radius = light.radius;
+      if (x < -radius || y < -radius || x > canvas.width + radius || y > canvas.height + radius) continue;
+      const glow = ctx.createRadialGradient(x, y, 0, x, y, radius);
+      glow.addColorStop(0, "rgba(120,226,255,.23)");
+      glow.addColorStop(.38, "rgba(81,185,255,.13)");
+      glow.addColorStop(1, "rgba(81,185,255,0)");
       ctx.fillStyle = glow; ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
     }
     if (game.levelIndex === 2) {

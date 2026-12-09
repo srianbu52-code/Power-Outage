@@ -18,7 +18,7 @@
   const LEVELS = [
     { name: "First Spark", zone: "RESEARCH WING", objective: "Repair the main generator and reach the exit", generators: 1, darknessRate: 0.12, enemies: 0, palette: ["#17263a", "#24364b", "#ffc85e"], tutorial: true, description: "A quiet first shift. Learn the basics and bring one generator online." },
     { name: "The Dark Corridor", zone: "NORTH PASSAGE", objective: "Restore 2 corridor generators", generators: 2, darknessRate: 0.16, enemies: 1, palette: ["#182535", "#263447", "#78c5ff"], description: "Long sightlines and your first shadow in the halls." },
-    { name: "Electric Trouble", zone: "TURBINE HALL", objective: "Restore 2 turbine generators", generators: 2, darknessRate: 0.23, enemies: 2, palette: ["#20243b", "#36304d", "#bf8dff"], description: "A damaged turbine has thrown the whole hall into chaos." },
+    { name: "Electric Trouble", zone: "ELECTRICAL MAINTENANCE FACILITY", objective: "Find the first damaged cable", generators: 1, darknessRate: 0.18, enemies: 0, palette: ["#111e29", "#263642", "#42d9ff"], description: "A distribution fault has cut power to the main control room." },
     { name: "Shadows Awake", zone: "SERVICE LEVEL", objective: "Restore 3 service generators", generators: 3, darknessRate: 0.27, enemies: 3, palette: ["#17233b", "#29304d", "#8ba6ff"], description: "More generators. More movement in the dark." },
     { name: "The Flooded Station", zone: "PUMP CHAMBER", objective: "Restore 3 pump generators", generators: 3, darknessRate: 0.3, enemies: 3, palette: ["#102b39", "#1c4351", "#52d8dc"], description: "Water slows your escape. Watch your route and your battery." },
     { name: "Emergency Mode", zone: "REACTOR ACCESS", objective: "Restore 3 emergency generators", generators: 3, darknessRate: 0.34, enemies: 4, palette: ["#322334", "#49303b", "#ff8c70"], description: "Emergency lights are failing. Restore power before the station goes black." },
@@ -36,11 +36,20 @@
     "STEP 6/7 · Match the two-terminal repair pulse",
     "STEP 7/7 · Reach the unlocked emergency exit"
   ];
+  const electricObjectives = [
+    "Find the first damaged cable",
+    "Collect a spare fuse",
+    "Repair the second electrical panel",
+    "Restore the main generator",
+    "Activate the final control switch",
+    "Reach the exit",
+    "Electrical network restored · mission complete"
+  ];
   const saved = readProgress();
   const settings = readSettings();
   const game = {
     state: "menu", levelIndex: 0, player: null, generators: [], items: [], doors: [], enemies: [], particles: [],
-    world: WORLD, obstacles: [], walls: [], furniture: [], stationLights: [], corridorLights: [], emergencyZones: [], hazard: null, decor: [], exit: null,
+    world: WORLD, obstacles: [], walls: [], furniture: [], stationLights: [], corridorLights: [], emergencyZones: [], hazard: null, electricalStations: [], electricalSwitches: [], electricalHazards: [], electricalStep: 0, spareFuse: false, distributionOnline: false, decor: [], exit: null,
     keys: Object.create(null), camera: { x: 0, y: 0 }, time: 0,
     flashlight: null, repair: null, darkness: 12, battery: 100, lowBatteryWarned: false, stationPower: 0, stationPowerTarget: 0,
     health: 100, lowHealthWarned: false, kits: 0, inventory: { batteries: 0, energyCells: 0, keycards: 0, supplies: 0 }, score: 0, restored: 0, bonusSummary: null, lastDamage: 0,
@@ -141,7 +150,7 @@
     game.kits = 0; game.inventory = { batteries: 0, energyCells: 0, keycards: 0, supplies: 0 };
     game.score = 0; game.restored = 0; game.bonusSummary = null; game.lastDamage = 0;
     game.world = index === 0 ? { width: 960, height: 680 } : WORLD;
-    game.walls = index === 0 ? makeFirstSparkWalls() : index === 1 ? makeDarkCorridorWalls() : [];
+    game.walls = index === 0 ? makeFirstSparkWalls() : index === 1 ? makeDarkCorridorWalls() : index === 2 ? makeElectricTroubleWalls() : [];
     game.furniture = index === 0 ? makeFirstSparkFurniture() : index === 1 ? makeDarkCorridorFurniture() : [];
     game.stationLights = index === 0 ? [{ x: 72, y: 48 }, { x: 500, y: 320 }, { x: 850, y: 50 }, { x: 875, y: 450 }] : [];
     game.corridorLights = index === 1 ? [
@@ -157,6 +166,22 @@
     game.hazard = index === 1
       ? { x: 700, y: 266, w: 200, h: 84, active: false, warningCycle: -1 }
       : null;
+    game.electricalStations = index === 2 ? [
+      { x: 326, y: 224, id: 0, repaired: false, pulse: 0, label: "CABLE PANEL 01", sequence: [0, 2] },
+      { x: 694, y: 500, id: 1, repaired: false, pulse: 1.4, label: "CABLE PANEL 02", sequence: [3, 1, 0] }
+    ] : [];
+    game.electricalSwitches = index === 2 ? [
+      { x: 960, y: 570, label: "CONDUIT A ISOLATOR", hazardIndex: 0, on: false },
+      { x: 1300, y: 770, label: "TRANSFORMER B ISOLATOR", hazardIndex: 1, on: false },
+      { x: 1510, y: 756, label: "MAIN DISTRIBUTION", final: true, on: false }
+    ] : [];
+    game.electricalHazards = index === 2 ? [
+      { x: 775, y: 518, w: 145, h: 48, phase: 0, warning: false, active: false, warningCycle: -1, nextDamage: 0 },
+      { x: 1075, y: 665, w: 150, h: 48, phase: 4, warning: false, active: false, warningCycle: -1, nextDamage: 0 }
+    ] : [];
+    game.electricalStep = 0;
+    game.spareFuse = false;
+    game.distributionOnline = false;
     game.stationPower = 0;
     game.stationPowerTarget = 0;
     game.repair = null;
@@ -170,15 +195,17 @@
     game.items = [];
     game.enemies = [];
     game.particles = [];
-    game.obstacles = index <= 1 ? [] : makeObstacles(index);
+    game.obstacles = index === 2 ? makeElectricTroubleObstacles() : index <= 1 ? [] : makeObstacles(index);
     game.decor = makeDecor(index);
-    game.doors = index >= 2 ? [{ x: 1300, y: 610, w: 30, h: 100, locked: true }] : [];
+    game.doors = index >= 3 ? [{ x: 1300, y: 610, w: 30, h: 100, locked: true }] : [];
     game.exit = index === 0
       ? { door: { x: 690, y: 110, w: 20, h: 70 }, x: 850, y: 130, unlocked: false }
       : index === 1
         ? { door: { x: 780, y: 812, w: 60, h: 18 }, x: 810, y: 910, unlocked: false }
-        : null;
-    if (index >= 2) {
+        : index === 2
+          ? { door: { x: 1472, y: 855, w: 78, h: 20 }, x: 1510, y: 922, unlocked: false }
+          : null;
+    if (index >= 3) {
       game.obstacles.push(
         { x: 1300, y: 420, w: 300, h: 28 }, { x: 1300, y: 900, w: 300, h: 28 },
         { x: 1570, y: 420, w: 30, h: 508 }, { x: 1300, y: 420, w: 30, h: 185 },
@@ -187,7 +214,7 @@
     }
     const generatorSpots = index === 0 ? [{ x: 480, y: 430 }] : index === 1 ? [
       { x: 800, y: 410 }, { x: 1260, y: 700 }
-    ] : [
+    ] : index === 2 ? [{ x: 1205, y: 515 }] : [
       { x: 420, y: 300 }, { x: 1140, y: 255 }, { x: 465, y: 760 },
       { x: 1215, y: 740 }, { x: 820, y: 500 }
     ];
@@ -201,23 +228,29 @@
       ? [{ x: 155, y: 165 }, { x: 620, y: 550 }, { x: 810, y: 220 }]
       : index === 1
         ? [{ x: 430, y: 145 }, { x: 1080, y: 365 }, { x: 1450, y: 700 }, { x: 520, y: 900 }]
+        : index === 2
+          ? [{ x: 330, y: 580 }, { x: 1110, y: 590 }, { x: 1450, y: 575 }]
         : [{ x: 285, y: 360 }, { x: 875, y: 290 }, { x: 1080, y: 595 }, { x: 585, y: 850 }, { x: 1450, y: 575 }, { x: 520, y: 910 }, { x: 1510, y: 250 }];
     const addItem = (type, spot, bob, hidden = false) => game.items.push({ ...spot, type, bob, hidden });
-    kitSpots.slice(0, Math.min(kitSpots.length, level.tutorial ? 1 : level.generators + 1)).forEach((spot, i) => addItem("kit", spot, i));
+    if (index !== 2) kitSpots.slice(0, Math.min(kitSpots.length, level.tutorial ? 1 : level.generators + 1)).forEach((spot, i) => addItem("kit", spot, i));
     const batteryCount = level.tutorial ? 3 : Math.min(5, Math.max(3, level.generators));
     for (let i = 0; i < batteryCount; i++) {
       const spotIndex = index === 1 ? i : (i + index) % batterySpots.length;
       addItem("battery", batterySpots[spotIndex], i);
     }
     const energySpots = [{ x: 1500, y: 120 }, { x: 80, y: 890 }, { x: 1080, y: 870 }, { x: 570, y: 520 }];
-    if (index >= 1) addItem("energy", energySpots[index % energySpots.length], 0);
-    if (index >= 2) {
+    if (index === 1 || index >= 3) addItem("energy", energySpots[index % energySpots.length], 0);
+    if (index === 2) {
+      addItem("fuse", { x: 535, y: 225 }, 0);
+      addItem("energy", { x: 185, y: 240 }, 0);
+      addItem("energy", { x: 1450, y: 300 }, 1);
+    } else if (index >= 3) {
       addItem("keycard", { x: 1090, y: 680 }, 0);
       addItem("energy", { x: 1430, y: 570 }, 0);
     }
     if (index >= 3 && index % 2 === 1) addItem("energy", energySpots[(index + 2) % energySpots.length], 1, true);
     if (index >= 4) addItem("supplies", { x: 450 + (index * 97) % 700, y: 150 + (index * 113) % 700 }, 0);
-    if (index >= 2) {
+    if (index >= 3) {
       addItem("energy", { x: 1390, y: 820 }, 1);
       if (index >= 4) addItem("supplies", { x: 1460, y: 820 }, 1);
     }
@@ -233,7 +266,7 @@
       updateObjective(tutorialObjectives[0]);
       showToast("STATION LOG · Research wing offline. Restore the main generator and reach the exit.");
     } else {
-      updateObjective(level.objective);
+      updateObjective(index === 2 ? electricObjectives[0] : level.objective);
       showToast(`${level.zone} · ${level.description}`);
     }
   }
@@ -275,6 +308,26 @@
       { x: 20, y: 820, w: 700, h: 24 }, { x: 900, y: 820, w: 680, h: 24 },
       { x: 350, y: 274, w: 22, h: 150 }, { x: 1450, y: 274, w: 22, h: 150 },
       { x: 350, y: 574, w: 22, h: 170 }, { x: 1450, y: 574, w: 22, h: 170 }
+    ];
+  }
+  function makeElectricTroubleWalls() {
+    return [
+      { x: 0, y: 0, w: 1600, h: 24 }, { x: 0, y: 0, w: 24, h: 1000 },
+      { x: 1576, y: 0, w: 24, h: 1000 }, { x: 0, y: 976, w: 1600, h: 24 },
+      { x: 430, y: 24, w: 24, h: 101 }, { x: 430, y: 275, w: 24, h: 65 },
+      { x: 24, y: 340, w: 256, h: 24 }, { x: 400, y: 340, w: 160, h: 24 },
+      { x: 770, y: 340, w: 350, h: 24 }, { x: 1360, y: 340, w: 216, h: 24 },
+      { x: 960, y: 364, w: 24, h: 116 }, { x: 960, y: 610, w: 24, h: 40 },
+      { x: 24, y: 650, w: 626, h: 24 }, { x: 850, y: 650, w: 380, h: 24 },
+      { x: 1430, y: 650, w: 146, h: 24 }
+    ];
+  }
+  function makeElectricTroubleObstacles() {
+    return [
+      { x: 100, y: 465, w: 132, h: 82 }, { x: 285, y: 488, w: 48, h: 94 },
+      { x: 520, y: 410, w: 68, h: 40 }, { x: 738, y: 690, w: 88, h: 52 },
+      { x: 1055, y: 405, w: 92, h: 64 }, { x: 1380, y: 420, w: 92, h: 74 },
+      { x: 1080, y: 810, w: 96, h: 54 }, { x: 330, y: 780, w: 82, h: 48 }
     ];
   }
   function makeDarkCorridorFurniture() {
@@ -420,6 +473,8 @@
     if (game.keys.KeyD || game.keys.ArrowRight) dx += 1;
     movePlayer(dx, dy, dt);
     updateFlashlight(dt);
+    updateElectricalHazards();
+    if (game.state !== "playing") return;
     if (level.tutorial && game.tutorialStep === 0 && game.tutorialMoved > 85) setTutorialStep(1);
 
     game.darkness = level.tutorial
@@ -463,6 +518,9 @@
       if (level.tutorial) {
         setTutorialStep(7, false);
         updateObjective("Research station restored · mission complete");
+      } else if (game.levelIndex === 2) {
+        game.electricalStep = 6;
+        updateObjective(electricObjectives[6]);
       } else {
         updateObjective(`${game.generators.length}/${game.generators.length} generators restored · exit reached`);
       }
@@ -536,6 +594,10 @@
       updateHud();
       return;
     }
+    if (game.levelIndex === 2) {
+      interactWithElectricalNetwork();
+      return;
+    }
     const generator = game.generators.find((g) => !g.repaired && distance(game.player, g) < GENERATOR_INTERACT_RADIUS);
     if (!generator) { showToast("No nearby item or generator to interact with."); return; }
     if (level.tutorial && game.tutorialStep !== 4 && game.tutorialStep !== 5) {
@@ -544,6 +606,108 @@
     }
     if (game.kits <= 0) { showToast("No repair kits. Find a glowing blue supply crate."); return; }
     beginGeneratorRepair(generator);
+  }
+  function interactWithElectricalNetwork() {
+    const nearbySwitch = game.electricalSwitches.find((item) =>
+      distance(game.player, item) < GENERATOR_INTERACT_RADIUS);
+    if (nearbySwitch) {
+      if (nearbySwitch.final) {
+        if (game.electricalStep < 4) {
+          showToast("MAIN DISTRIBUTION LOCKED · Restore the generator first");
+          return;
+        }
+        nearbySwitch.on = !nearbySwitch.on;
+        game.distributionOnline = nearbySwitch.on;
+        game.electricalStep = nearbySwitch.on ? 5 : 4;
+        if (game.exit) game.exit.unlocked = nearbySwitch.on;
+        if (nearbySwitch.on) {
+          game.score += 300;
+          burst(nearbySwitch.x, nearbySwitch.y, "#55e6ff", 24);
+          activateAudioHook(760, .24, "triangle");
+          showToast("DISTRIBUTION NETWORK ONLINE · Exit unlocked");
+        } else {
+          burst(nearbySwitch.x, nearbySwitch.y, "#ffbd68", 12);
+          activateAudioHook(260, .18, "square");
+          showToast("MAIN DISTRIBUTION OFFLINE · Activate the switch to reopen the exit");
+        }
+        updateObjective(electricObjectives[game.electricalStep]);
+      } else {
+        if (game.electricalStep < 3) {
+          showToast("ISOLATOR LOCKED · Repair both cable panels first");
+          return;
+        }
+        nearbySwitch.on = !nearbySwitch.on;
+        const hazard = game.electricalHazards[nearbySwitch.hazardIndex];
+        if (hazard) {
+          hazard.active = false;
+          hazard.warning = false;
+          hazard.nextDamage = 0;
+          if (!nearbySwitch.on) {
+            hazard.phase = (20 - (game.time % 20)) % 20;
+            hazard.warningCycle = -1;
+          }
+        }
+        burst(nearbySwitch.x, nearbySwitch.y, nearbySwitch.on ? "#64e0c3" : "#ffbc68", 8);
+        activateAudioHook(nearbySwitch.on ? 610 : 310, .12);
+        showToast(`${nearbySwitch.label} ${nearbySwitch.on ? "ISOLATED · surge disabled" : "ONLINE · surge cycle resumed"}`);
+      }
+      updateHud();
+      return;
+    }
+
+    const station = game.electricalStations.find((item) =>
+      !item.repaired && distance(game.player, item) < GENERATOR_INTERACT_RADIUS);
+    if (station) {
+      if (game.electricalStep !== (station.id === 0 ? 0 : 2)) {
+        showToast(station.id === 1
+          ? "PANEL 02 LOCKED · Collect the spare fuse after repairing Panel 01"
+          : "Panel 01 already repaired · follow the objective");
+        return;
+      }
+      beginGeneratorRepair(station, { kind: "panel", station, sequence: station.sequence });
+      return;
+    }
+
+    const generator = game.generators.find((item) => !item.repaired &&
+      distance(game.player, item) < GENERATOR_INTERACT_RADIUS);
+    if (generator) {
+      if (game.electricalStep < 3 || !game.spareFuse) {
+        showToast("MAIN GENERATOR LOCKED · Repair Panel 02 and install the spare fuse");
+        return;
+      }
+      beginGeneratorRepair(generator, { sequence: [1, 3, 0, 2] });
+      return;
+    }
+    showToast("No nearby electrical panel or switch to interact with.");
+  }
+  function updateElectricalHazards() {
+    if (game.levelIndex !== 2 || game.state !== "playing") return;
+    for (let index = 0; index < game.electricalHazards.length; index++) {
+      const hazard = game.electricalHazards[index];
+      const isolated = game.electricalSwitches.some((item) =>
+        !item.final && item.hazardIndex === index && item.on);
+      const phase = (game.time + hazard.phase) % 20;
+      const cycle = Math.floor((game.time + hazard.phase) / 20);
+      hazard.warning = !isolated && phase >= 6 && phase < 10;
+      hazard.active = !isolated && phase >= 10 && phase < 13;
+      if (hazard.warning && hazard.warningCycle !== cycle) {
+        hazard.warningCycle = cycle;
+        showToast(`ELECTRICAL SURGE WARNING · ${index === 0 ? "CONDUIT A" : "TRANSFORMER B"} will arc in 4 seconds`);
+      }
+      if (!hazard.active || !game.player) continue;
+      const p = game.player;
+      const inside = p.x >= hazard.x - PLAYER_RADIUS && p.x <= hazard.x + hazard.w + PLAYER_RADIUS &&
+        p.y >= hazard.y - PLAYER_RADIUS && p.y <= hazard.y + hazard.h + PLAYER_RADIUS;
+      if (inside && game.time >= hazard.nextDamage) {
+        hazard.nextDamage = game.time + 1.15;
+        game.health = Math.max(0, game.health - 14);
+        game.shake = settings.shake ? 5 : 0;
+        burst(p.x, p.y, "#ff6575", 10);
+        activateAudioHook(120, .16, "square");
+        showToast("LIVE ARC · Move clear of the marked cable");
+        if (game.health <= 0) finishLevel(false);
+      }
+    }
   }
   function collectItem(item) {
     if (LEVELS[game.levelIndex].tutorial && item.type === "battery" && game.tutorialStep < 2) return;
@@ -555,6 +719,7 @@
       battery: { name: "Battery pack", color: "#ffd56d", points: 60 },
       energy: { name: "Energy cell", color: "#b794ff", points: 250 },
       keycard: { name: "Vault keycard", color: "#ffe17b", points: 100 },
+      fuse: { name: "Spare fuse", color: "#55dfff", points: 150 },
       supplies: { name: "Emergency supplies", color: "#64e0c3", points: 100 }
     };
     const reward = rewards[item.type];
@@ -567,11 +732,18 @@
     }
     else if (item.type === "energy") game.inventory.energyCells++;
     else if (item.type === "keycard") game.inventory.keycards++;
+    else if (item.type === "fuse") {
+      game.spareFuse = true;
+      game.electricalStep = 2;
+      updateObjective(electricObjectives[2]);
+    }
     else if (item.type === "supplies") game.inventory.supplies++;
     game.score += reward.points;
     burst(item.x, item.y, reward.color, item.hidden ? 18 : 12);
     activateAudioHook(item.type === "energy" ? 740 : 520, .12);
-    showToast(`${reward.name} collected`);
+    showToast(item.type === "fuse"
+      ? "SPARE FUSE SECURED · Electrical Panel 02 unlocked"
+      : `${reward.name} collected`);
     renderInventory();
     updateHud();
   }
@@ -615,11 +787,13 @@
     }
     return sequence;
   }
-  function beginGeneratorRepair(generator) {
+  function beginGeneratorRepair(generator, options = {}) {
     if (LEVELS[game.levelIndex].tutorial && game.tutorialStep === 4) setTutorialStep(5, false);
     game.repair = {
       generator,
-      sequence: makeRepairSequence(generator),
+      station: options.station || null,
+      kind: options.kind || "generator",
+      sequence: options.sequence || makeRepairSequence(generator),
       step: 0,
       phase: "preview",
       previewIndex: -1,
@@ -635,9 +809,15 @@
     if (!repair) return;
     const length = repair.sequence.length;
     const level = LEVELS[game.levelIndex];
-    $("repair-zone").textContent = `${level.zone} · GENERATOR ${String(repair.generator.id + 1).padStart(2, "0")}`;
-    $("repair-title").innerHTML = game.levelIndex === 0 ? "GUIDED <span>REPAIR</span>" : "CIRCUIT <span>REPAIR</span>";
-    $("repair-copy").textContent = game.levelIndex === 0
+    $("repair-zone").textContent = repair.station
+      ? `${level.zone} · ${repair.station.label}`
+      : `${level.zone} · GENERATOR ${String(repair.generator.id + 1).padStart(2, "0")}`;
+    $("repair-title").innerHTML = repair.kind === "panel"
+      ? "CABLE <span>CONNECTION</span>"
+      : game.levelIndex === 0 ? "GUIDED <span>REPAIR</span>" : "CIRCUIT <span>REPAIR</span>";
+    $("repair-copy").textContent = repair.kind === "panel"
+      ? `Follow the cable colors in order, then connect ${length} terminals. The pulse repeats if you make a mistake.`
+      : game.levelIndex === 0
       ? "STEP 6/7 · Watch the two terminals light up, then repeat them with keys 1 and 2 or click."
       : `Watch the pulse, then connect ${length} terminals in the same order. Wrong connections replay the sequence.`;
     const sequence = $("repair-sequence");
@@ -740,8 +920,27 @@
   function completeGeneratorRepair() {
     const repair = game.repair;
     if (!repair || game.state !== "repairing") return;
+    if (repair.kind === "panel") {
+      const station = repair.station;
+      if (!station) return;
+      station.repaired = true;
+      game.electricalStep = station.id === 0 ? 1 : 3;
+      game.score += 400;
+      burst(station.x, station.y, "#55dfff", 28);
+      activateAudioHook(680, .2, "triangle");
+      game.repair = null;
+      game.state = "playing";
+      showScreen("hud-screen");
+      updateObjective(electricObjectives[game.electricalStep]);
+      showToast(station.id === 0
+        ? "PANEL 01 REPAIRED · Cable glow restored · Find the spare fuse"
+        : "PANEL 02 REPAIRED · Main generator circuit is ready");
+      updateHud();
+      return;
+    }
     const generator = repair.generator;
-    game.kits--;
+    if (game.levelIndex !== 2) game.kits--;
+    else game.spareFuse = false;
     generator.repaired = true;
     game.restored++;
     const wasEmpty = game.battery <= 0;
@@ -776,6 +975,14 @@
       updateHud();
       return;
     }
+    if (game.levelIndex === 2) {
+      game.stationPowerTarget = 1;
+      game.electricalStep = 4;
+      updateObjective(electricObjectives[4]);
+      showToast("MAIN GENERATOR ONLINE · Activate the final control switch");
+      updateHud();
+      return;
+    }
     if (game.restored >= game.generators.length) finishLevel(true);
     else {
       const level = LEVELS[game.levelIndex];
@@ -797,7 +1004,9 @@
       if (game.health >= 40 || game.time <= targetTime) game.bonusSummary.stars++;
       if ((game.health >= 75 && game.time <= targetTime) || (game.inventory.energyCells >= 2 && game.health >= 50)) game.bonusSummary.stars++;
       game.score += mission + efficiency + exploration + survival;
-      updateObjective(`${game.generators.length}/${game.generators.length} generators restored · mission complete`);
+      updateObjective(game.levelIndex === 2
+        ? electricObjectives[6]
+        : `${game.generators.length}/${game.generators.length} generators restored · mission complete`);
       if (game.exit) burst(game.exit.x, game.exit.y, "#ffe17b", 48);
     } else {
       game.bonusSummary = { mission: 0, efficiency: 0, exploration: 0, survival: 0, stars: 0 };
@@ -812,6 +1021,8 @@
     $("result-message").textContent = won
       ? game.levelIndex === 0
         ? `You brought the research station back online and reached the exit in ${formatTime(game.time)}.`
+        : game.levelIndex === 2
+          ? `You repaired both cable panels, restored the main generator, and powered the control room in ${formatTime(game.time)}.`
         : `${LEVELS[game.levelIndex].name} restored · ${game.generators.length}/${game.generators.length} objectives complete in ${formatTime(game.time)}.`
       : "The shadows caught up. Regroup, collect supplies, and try the sector again.";
     $("result-score").textContent = formattedScore(game.score);
@@ -885,22 +1096,34 @@
     $("threat-bar").style.width = `${threat}%`;
     const objectiveProgress = level.tutorial
       ? Math.round(clamp(game.tutorialStep, 0, 7) / 7 * 100)
+      : game.levelIndex === 2
+        ? Math.round(clamp(game.electricalStep, 0, 6) / 6 * 100)
       : game.generators.length ? Math.round(game.restored / game.generators.length * 100) : 0;
     $("mission-progress-fill").style.width = `${objectiveProgress}%`;
     $("mission-progress").setAttribute("aria-valuenow", String(objectiveProgress));
-    $("mission-progress").setAttribute("aria-label", level.tutorial ? "Tutorial steps completed" : "Generator objectives completed");
+    $("mission-progress").setAttribute("aria-label", level.tutorial ? "Tutorial steps completed" : game.levelIndex === 2 ? "Electrical network objectives completed" : "Generator objectives completed");
     $("mission-status").textContent = level.tutorial
       ? `${clamp(game.tutorialStep, 0, 7)}/7 STEPS · ${7 - clamp(game.tutorialStep, 0, 7)} LEFT`
+      : game.levelIndex === 2
+        ? `${clamp(game.electricalStep, 0, 6)}/6 TASKS · ${6 - clamp(game.electricalStep, 0, 6)} LEFT`
       : `${game.restored}/${game.generators.length} COMPLETE · ${game.generators.length - game.restored} LEFT`;
     const nearbyItem = game.state === "playing" && game.items.find((item) => distance(game.player, item) < 48 &&
       !(level.tutorial && item.type === "battery" && game.tutorialStep < 2));
     const nearbyDoor = game.state === "playing" && game.doors.find((door) => door.locked && distance(game.player, { x: door.x + door.w / 2, y: door.y + door.h / 2 }) < 82);
     const nearbyGenerator = game.state === "playing" && game.generators.some((g) => !g.repaired && distance(game.player, g) < GENERATOR_INTERACT_RADIUS);
+    const nearbyElectricalStation = game.state === "playing" && game.electricalStations.some((item) =>
+      !item.repaired && distance(game.player, item) < GENERATOR_INTERACT_RADIUS);
+    const nearbyElectricalSwitch = game.state === "playing" && game.electricalSwitches.find((item) =>
+      distance(game.player, item) < GENERATOR_INTERACT_RADIUS);
     const nearbyExit = game.state === "playing" && game.exit && game.exit.unlocked && distance(game.player, game.exit) < 55;
     const prompt = $("interaction-prompt");
-    prompt.classList.toggle("visible", Boolean(nearbyItem || nearbyDoor || nearbyGenerator || nearbyExit));
-    if (nearbyItem) $("interaction-label").textContent = `COLLECT ${nearbyItem.type === "kit" ? "REPAIR KIT" : nearbyItem.type === "energy" ? "ENERGY CELL" : nearbyItem.type === "keycard" ? "KEYCARD" : nearbyItem.type === "supplies" ? "EMERGENCY SUPPLIES" : "BATTERY PACK"}`;
+    prompt.classList.toggle("visible", Boolean(nearbyItem || nearbyDoor || nearbyGenerator || nearbyElectricalStation || nearbyElectricalSwitch || nearbyExit));
+    if (nearbyItem) $("interaction-label").textContent = `COLLECT ${nearbyItem.type === "kit" ? "REPAIR KIT" : nearbyItem.type === "energy" ? "ENERGY CELL" : nearbyItem.type === "keycard" ? "KEYCARD" : nearbyItem.type === "fuse" ? "SPARE FUSE" : nearbyItem.type === "supplies" ? "EMERGENCY SUPPLIES" : "BATTERY PACK"}`;
     else if (nearbyDoor) $("interaction-label").textContent = "USE KEYCARD · VAULT DOOR";
+    else if (nearbyElectricalSwitch) $("interaction-label").textContent = nearbyElectricalSwitch.final
+      ? `${nearbyElectricalSwitch.on ? "DEACTIVATE" : "ACTIVATE"} MAIN CONTROL SWITCH`
+      : `TOGGLE ${nearbyElectricalSwitch.label}`;
+    else if (nearbyElectricalStation) $("interaction-label").textContent = `REPAIR ${game.electricalStations.find((item) => !item.repaired && distance(game.player, item) < GENERATOR_INTERACT_RADIUS).label}`;
     else if (nearbyGenerator) $("interaction-label").textContent = "REPAIR GENERATOR";
     else if (nearbyExit) $("interaction-label").textContent = "EMERGENCY EXIT · STEP INSIDE";
     else $("interaction-label").textContent = "INTERACT";
@@ -952,6 +1175,7 @@
     drawObstacles();
     drawFirstSparkStation();
     drawDarkCorridorStation();
+    drawElectricTroubleStation();
     drawDoors();
     drawExit();
     drawItems();
@@ -1156,6 +1380,148 @@
     }
     ctx.restore();
   }
+  function drawElectricTroubleStation() {
+    if (game.levelIndex !== 2) return;
+    ctx.save();
+    for (const wall of game.walls) {
+      ctx.fillStyle = "rgba(0,0,0,.4)"; ctx.fillRect(wall.x + 5, wall.y + 6, wall.w, wall.h);
+      ctx.fillStyle = "#263740"; ctx.fillRect(wall.x, wall.y, wall.w, wall.h);
+      ctx.strokeStyle = "rgba(116,187,203,.34)"; ctx.lineWidth = 1.5;
+      ctx.strokeRect(wall.x + .5, wall.y + .5, wall.w - 1, wall.h - 1);
+      if (wall.w > wall.h) {
+        ctx.fillStyle = "rgba(78,116,126,.38)";
+        for (let x = wall.x + 10; x < wall.x + wall.w - 8; x += 38) ctx.fillRect(x, wall.y + 5, 15, 3);
+      }
+    }
+
+    ctx.strokeStyle = "rgba(72,113,125,.18)";
+    ctx.lineWidth = 1;
+    for (let x = 70; x < game.world.width; x += 160) {
+      ctx.beginPath(); ctx.moveTo(x, 25); ctx.lineTo(x, 975); ctx.stroke();
+    }
+    drawElectricWirePaths(false);
+
+    const equipment = [
+      { x: 166, y: 506, label: "STEP-UP TRANSFORMER", color: "#47dfff" },
+      { x: 1398, y: 456, label: "DISTRIBUTION BANK", color: "#4ed8f5" }
+    ];
+    for (const unit of equipment) {
+      ctx.save(); ctx.translate(unit.x, unit.y);
+      ctx.fillStyle = "rgba(0,0,0,.4)"; roundedRect(-51, -38, 102, 76, 5); ctx.fill();
+      ctx.fillStyle = "#172b36"; roundedRect(-55, -43, 102, 76, 5); ctx.fill();
+      ctx.strokeStyle = "#456773"; ctx.lineWidth = 2; roundedRect(-55, -43, 102, 76, 5); ctx.stroke();
+      ctx.fillStyle = "#294550";
+      for (let x = -44; x < 36; x += 12) ctx.fillRect(x, -32, 5, 53);
+      ctx.strokeStyle = unit.color; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(-44, 26); ctx.lineTo(39, 26); ctx.stroke();
+      ctx.fillStyle = unit.color; ctx.shadowColor = unit.color; ctx.shadowBlur = 10;
+      ctx.beginPath(); ctx.arc(34, -29, 3 + Math.sin(game.time * 5 + unit.x) * .8, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+      drawStationLabel(unit.x, unit.y - 56, unit.label, unit.color);
+    }
+
+    for (const station of game.electricalStations) {
+      const color = station.repaired ? "#55e6ff" : "#ffbd68";
+      const pulse = .8 + Math.sin(game.time * 4 + station.pulse) * .2;
+      ctx.save(); ctx.translate(station.x, station.y);
+      ctx.globalAlpha = .12 + pulse * .08; ctx.fillStyle = color;
+      ctx.beginPath(); ctx.arc(0, 0, 48, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = "#12232d"; roundedRect(-25, -31, 50, 62, 4); ctx.fill();
+      ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.shadowColor = color; ctx.shadowBlur = station.repaired ? 15 : 7;
+      roundedRect(-25, -31, 50, 62, 4); ctx.stroke(); ctx.shadowBlur = 0;
+      ctx.fillStyle = "#1f3a47"; ctx.fillRect(-18, -23, 36, 16);
+      for (let terminal = 0; terminal < 4; terminal++) {
+        const tx = -12 + terminal * 8;
+        ctx.fillStyle = station.repaired ? "#55e6ff" : ["#65caff", "#ffd16e", "#b794ff", "#64e0c3"][terminal];
+        ctx.shadowColor = ctx.fillStyle; ctx.shadowBlur = station.repaired ? 9 : 4;
+        ctx.beginPath(); ctx.arc(tx, -15, 2.4, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = station.repaired ? "#8deeff" : "#ffcf89";
+      ctx.fillRect(-15, 4, 30, 3); ctx.fillRect(-10, 12, 20, 2);
+      ctx.restore();
+      drawStationLabel(station.x, station.y + 48, station.repaired ? `${station.label} · ONLINE` : station.label, color);
+      if (!station.repaired && game.electricalStep === (station.id === 0 ? 0 : 2)) {
+        ctx.strokeStyle = `rgba(255,209,116,${.48 + pulse * .35})`;
+        ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(station.x, station.y, 37 + pulse * 5, 0, Math.PI * 2); ctx.stroke();
+      }
+    }
+
+    for (const item of game.electricalSwitches) {
+      const color = item.final ? (item.on ? "#66efc3" : "#55dfff") : (item.on ? "#64e0c3" : "#ffbd68");
+      ctx.save(); ctx.translate(item.x, item.y);
+      ctx.fillStyle = "#12232c"; roundedRect(-24, -18, 48, 36, 4); ctx.fill();
+      ctx.strokeStyle = color; ctx.lineWidth = 1.5; ctx.shadowColor = color; ctx.shadowBlur = item.on ? 12 : 4;
+      roundedRect(-24, -18, 48, 36, 4); ctx.stroke(); ctx.shadowBlur = 0;
+      ctx.fillStyle = "#253b43"; roundedRect(-16, -12, 13, 24, 2); ctx.fill();
+      ctx.fillStyle = item.on ? "#69e7c2" : "#ff7a72"; ctx.shadowColor = ctx.fillStyle; ctx.shadowBlur = 7;
+      ctx.beginPath(); ctx.arc(-9.5, item.on ? -5 : 5, 3, 0, Math.PI * 2); ctx.fill();
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = "#a9c1c7"; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(6, 8); ctx.lineTo(12, item.on ? -7 : 7); ctx.stroke();
+      ctx.restore();
+      drawStationLabel(item.x, item.y + 29, `${item.label} · ${item.on ? "ON" : "OFF"}`, color);
+    }
+
+    for (const hazard of game.electricalHazards) {
+      const pulse = .5 + Math.abs(Math.sin(game.time * (hazard.warning ? 12 : 2.4)));
+      const color = hazard.active ? "#ff5868" : hazard.warning ? "#ffd46e" : "#56828e";
+      ctx.save();
+      ctx.fillStyle = hazard.active
+        ? `rgba(255,59,83,${.12 + pulse * .12})`
+        : hazard.warning ? `rgba(255,194,81,${.055 + pulse * .08})` : "rgba(29,66,79,.14)";
+      ctx.fillRect(hazard.x, hazard.y, hazard.w, hazard.h);
+      ctx.strokeStyle = color; ctx.globalAlpha = hazard.warning || hazard.active ? pulse : .38;
+      ctx.lineWidth = hazard.active ? 3 : 1.5; ctx.setLineDash([8, 6]);
+      ctx.strokeRect(hazard.x + 2, hazard.y + 2, hazard.w - 4, hazard.h - 4);
+      ctx.setLineDash([]);
+      ctx.strokeStyle = hazard.active ? "rgba(255,93,105,.7)" : "rgba(255,198,98,.3)";
+      ctx.lineWidth = 5;
+      for (let x = hazard.x - hazard.h; x < hazard.x + hazard.w; x += 24) {
+        ctx.beginPath(); ctx.moveTo(x, hazard.y + hazard.h); ctx.lineTo(x + hazard.h, hazard.y); ctx.stroke();
+      }
+      ctx.restore();
+      drawStationLabel(hazard.x + hazard.w / 2, hazard.y - 14,
+        hazard.active ? "LIVE ARC · CLEAR THE STRIP" : hazard.warning ? "SURGE WARNING · MOVE CLEAR" : "HIGH-VOLTAGE CONDUIT",
+        color);
+    }
+
+    drawStationLabel(118, 82, "START · INTAKE BAY", "#8ce8ff");
+    drawStationLabel(535, 183, game.spareFuse ? "FUSE CACHE · EMPTY" : "SPARE FUSE · REQUIRED", "#ffd46e");
+    drawStationLabel(1205, 459, game.generators[0] && game.generators[0].repaired ? "MAIN GENERATOR · ONLINE" : "MAIN GENERATOR · OFFLINE", "#8ce8ff");
+    if (game.exit) drawStationLabel(game.exit.x, game.exit.y + 34,
+      game.exit.unlocked ? "CONTROL ROOM EXIT · OPEN" : "CONTROL ROOM EXIT · LOCKED",
+      game.exit.unlocked ? "#66efc3" : "#ffbd68");
+    ctx.restore();
+  }
+  function drawElectricWirePaths(glowOnly) {
+    const isolators = game.electricalSwitches;
+    const paths = [
+      { points: [[326, 224], [430, 224], [535, 224]], live: game.electricalStep >= 1 },
+      { points: [[535, 224], [535, 300], [650, 300], [650, 500], [694, 500]], live: game.electricalStep >= 3 },
+      { points: [[694, 500], [930, 500], [1010, 500], [1205, 515]], live: game.electricalStep >= 4 && !(isolators[0] && isolators[0].on) },
+      { points: [[1205, 515], [1248, 515], [1248, 620], [1330, 620], [1330, 756], [1372, 756]], live: game.distributionOnline && !(isolators[1] && isolators[1].on) }
+    ];
+    ctx.save(); ctx.lineCap = "round"; ctx.lineJoin = "round";
+    for (const wire of paths) {
+      if (glowOnly && !wire.live) continue;
+      ctx.beginPath();
+      wire.points.forEach(([x, y], index) => index ? ctx.lineTo(x - (glowOnly ? game.camera.x : 0), y - (glowOnly ? game.camera.y : 0)) : ctx.moveTo(x - (glowOnly ? game.camera.x : 0), y - (glowOnly ? game.camera.y : 0)));
+      if (glowOnly) {
+        ctx.strokeStyle = "rgba(66,217,255,.82)"; ctx.lineWidth = 3;
+        ctx.shadowColor = "#39cfff"; ctx.shadowBlur = 13;
+        ctx.setLineDash([3, 12]); ctx.lineDashOffset = -game.time * 34;
+      } else {
+        ctx.strokeStyle = wire.live ? "rgba(61,208,239,.9)" : "rgba(126,91,70,.7)";
+        ctx.lineWidth = wire.live ? 4 : 3;
+        ctx.shadowColor = wire.live ? "#39cfff" : "#ff9866"; ctx.shadowBlur = wire.live ? 10 : 2;
+        ctx.setLineDash(wire.live ? [12, 8] : [5, 9]); ctx.lineDashOffset = -game.time * (wire.live ? 30 : 8);
+      }
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
   function drawStationLabel(x, y, text, color) {
     ctx.save();
     ctx.font = "bold 10px 'DM Mono', monospace";
@@ -1216,7 +1582,7 @@
     for (const item of game.items) {
       const y = item.y + Math.sin(item.bob) * 4;
       ctx.save(); ctx.translate(item.x, y);
-      const colors = { kit: "#67c8ff", battery: "#ffd56d", energy: "#b794ff", keycard: "#ffe17b", supplies: "#64e0c3" };
+      const colors = { kit: "#67c8ff", battery: "#ffd56d", energy: "#b794ff", keycard: "#ffe17b", fuse: "#55dfff", supplies: "#64e0c3" };
       const color = colors[item.type];
       const pulse = .9 + Math.sin(item.bob * 1.7) * .1;
       ctx.globalAlpha = item.hidden ? .62 : .18; ctx.fillStyle = color; ctx.beginPath(); ctx.arc(0, 0, 25 * pulse, 0, Math.PI * 2); ctx.fill();
@@ -1237,6 +1603,11 @@
         ctx.fillStyle = "#51472c"; roundedRect(-13, -8, 26, 16, 3); ctx.fill();
         ctx.strokeStyle = color; ctx.lineWidth = 2; roundedRect(-13, -8, 26, 16, 3); ctx.stroke();
         ctx.fillStyle = color; ctx.fillRect(-8, -2, 9, 2); ctx.beginPath(); ctx.arc(7, 0, 2, 0, Math.PI * 2); ctx.fill();
+      } else if (item.type === "fuse") {
+        ctx.strokeStyle = color; ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.moveTo(-8, -3); ctx.lineTo(-8, 3); ctx.lineTo(8, 3); ctx.lineTo(8, -3); ctx.stroke();
+        ctx.fillStyle = color; ctx.fillRect(-11, -7, 6, 4); ctx.fillRect(5, -7, 6, 4);
+        ctx.fillRect(-11, 3, 6, 4); ctx.fillRect(5, 3, 6, 4);
       } else {
         ctx.fillStyle = "#203b39"; roundedRect(-13, -11, 26, 22, 4); ctx.fill();
         ctx.strokeStyle = color; ctx.lineWidth = 2; roundedRect(-13, -11, 26, 22, 4); ctx.stroke();
@@ -1405,6 +1776,12 @@
       const x = corridorLight.x - c.x, y = corridorLight.y - c.y;
       if (x > -100 && y > -100 && x < w + 100 && y < h + 100) eraseDarkness(x, y, 100, .76);
     }
+    if (game.levelIndex === 2) {
+      for (const station of game.electricalStations) {
+        eraseDarkness(station.x - c.x, station.y - c.y, station.repaired ? 88 : 62, .8);
+      }
+      for (const item of game.electricalSwitches) eraseDarkness(item.x - c.x, item.y - c.y, 48, .72);
+    }
     lightCtx.globalCompositeOperation = "source-over";
     ctx.drawImage(lightCanvas, 0, 0);
   }
@@ -1468,6 +1845,26 @@
       glow.addColorStop(1, "rgba(96,182,225,0)");
       ctx.fillStyle = glow; ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
     }
+    if (game.levelIndex === 2) {
+      drawElectricWirePaths(true);
+      for (const station of game.electricalStations) {
+        const x = station.x - c.x, y = station.y - c.y;
+        const radius = station.repaired ? 112 : 66;
+        const glow = ctx.createRadialGradient(x, y, 0, x, y, radius);
+        glow.addColorStop(0, station.repaired ? "rgba(54,218,255,.28)" : "rgba(255,185,93,.2)");
+        glow.addColorStop(1, "rgba(54,218,255,0)");
+        ctx.fillStyle = glow; ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+      }
+      for (const hazard of game.electricalHazards) {
+        if (!hazard.warning && !hazard.active) continue;
+        const x = hazard.x + hazard.w / 2 - c.x, y = hazard.y + hazard.h / 2 - c.y;
+        const radius = 115;
+        const glow = ctx.createRadialGradient(x, y, 0, x, y, radius);
+        glow.addColorStop(0, hazard.active ? "rgba(255,63,82,.24)" : "rgba(255,198,83,.19)");
+        glow.addColorStop(1, "rgba(255,100,83,0)");
+        ctx.fillStyle = glow; ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+      }
+    }
     if (game.hazard && game.hazard.active) {
       const x = game.hazard.x + game.hazard.w / 2 - c.x;
       const y = game.hazard.y + game.hazard.h / 2 - c.y;
@@ -1481,7 +1878,7 @@
   }
   function drawItemBeacon(item, x, y) {
     if (x < -32 || y < -32 || x > canvas.width + 32 || y > canvas.height + 32) return;
-    const color = item.type === "battery" ? "#ffd46e" : "#6ecaff";
+    const color = item.type === "battery" ? "#ffd46e" : item.type === "fuse" ? "#55dfff" : "#6ecaff";
     ctx.save(); ctx.translate(x, y); ctx.globalAlpha = .68;
     ctx.shadowColor = color; ctx.shadowBlur = 12; ctx.strokeStyle = color; ctx.fillStyle = "rgba(9,17,30,.88)"; ctx.lineWidth = 1.5;
     if (item.type === "battery") {

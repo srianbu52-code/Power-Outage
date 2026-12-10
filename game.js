@@ -3,6 +3,10 @@
 
   const canvas = document.getElementById("game");
   const ctx = canvas.getContext("2d");
+  const gameShell = canvas.closest(".game-shell");
+  const hudScreen = document.getElementById("hud-screen");
+  const hudTop = hudScreen.querySelector(".hud-top");
+  const hudBottom = hudScreen.querySelector(".hud-bottom");
   const lightCanvas = document.createElement("canvas");
   lightCanvas.width = canvas.width;
   lightCanvas.height = canvas.height;
@@ -127,6 +131,7 @@
 
   function showScreen(id) {
     screens.forEach((screen) => screen.classList.toggle("active", screen.id === id));
+    updateGameplayViewport();
     desiredMusicScene = id === "settings-screen"
       ? settingsReturnScreen === "pause-screen" ? "gameplay" : "menu"
       : ["menu-screen", "how-screen", "levels-screen"].includes(id)
@@ -158,6 +163,13 @@
       lightCanvas.width = width;
       lightCanvas.height = height;
     }
+  }
+  function updateGameplayViewport() {
+    const gameplayActive = hudScreen.classList.contains("active");
+    gameShell.classList.toggle("gameplay-active", gameplayActive);
+    gameShell.style.setProperty("--hud-top-reserve", `${gameplayActive ? Math.ceil(hudTop.getBoundingClientRect().height + 8) : 0}px`);
+    gameShell.style.setProperty("--hud-bottom-reserve", `${gameplayActive ? Math.ceil(hudBottom.getBoundingClientRect().height + 8) : 0}px`);
+    resizeCanvas();
   }
   function buildLevelButtons() {
     const grid = $("level-grid");
@@ -6458,7 +6470,10 @@
   });
   document.addEventListener("keyup", (event) => { game.keys[event.code] = false; });
   window.addEventListener("blur", () => { stopPlayerMotion(); if (game.state === "playing") handleAction("pause"); });
-  window.addEventListener("resize", resizeCanvas);
+  window.addEventListener("resize", updateGameplayViewport);
+  const hudResizeObserver = new ResizeObserver(updateGameplayViewport);
+  hudResizeObserver.observe(hudTop);
+  hudResizeObserver.observe(hudBottom);
 
   function frame(timestamp) {
     const dt = Math.min(.04, (timestamp - (game.lastFrame || timestamp)) / 1000);
@@ -6471,7 +6486,7 @@
   }
   buildLevelButtons();
   syncSettings();
-  resizeCanvas();
+  updateGameplayViewport();
   desiredMusicScene = "menu";
   requestAnimationFrame(frame);
 })();

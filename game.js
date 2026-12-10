@@ -72,6 +72,8 @@
   let desiredMusicScene = null;
   let audioUnlocked = false;
   let settingsReturnScreen = "menu-screen";
+  let blockedMoveFeedback = 0;
+  let blockedMoveAngle = 0;
 
   function readProgress() {
     try {
@@ -587,6 +589,7 @@
     game.tutorialStep = level.tutorial ? 0 : 4;
     game.tutorialFlashlightToggledOff = false;
     game.tutorialMoved = 0; game.levelStartScore = 0;
+    blockedMoveFeedback = 0;
     game.player = { x: index === 9 ? 140 : index === 4 || index === 5 || index === 6 || index === 7 || index === 8 ? 110 : 105, y: index === 9 ? 500 : index === 4 || index === 5 || index === 6 || index === 7 || index === 8 ? 145 : 120, vx: 0, vy: 0, facing: 0, lightOn: true, walk: 0, hidden: false };
     game.flashlight = { x: game.player.x, y: game.player.y, facing: game.player.facing };
     game.generators = [];
@@ -1640,6 +1643,7 @@
 
   function movePlayer(dx, dy, dt) {
     const p = game.player;
+    blockedMoveFeedback = Math.max(0, blockedMoveFeedback - dt);
     const length = Math.hypot(dx, dy);
     if (length > 0) {
       dx /= length; dy /= length;
@@ -1673,10 +1677,23 @@
     const startX = p.x, startY = p.y;
     const nextX = clamp(p.x + p.vx * dt, PLAYER_RADIUS, game.world.width - PLAYER_RADIUS);
     if (!collides(nextX, p.y, PLAYER_RADIUS)) p.x = nextX;
-    else p.vx = 0;
+    else {
+      p.vx = 0;
+      blockedMoveFeedback = .24;
+      blockedMoveAngle = p.facing;
+    }
     const nextY = clamp(p.y + p.vy * dt, PLAYER_RADIUS, game.world.height - PLAYER_RADIUS);
     if (!collides(p.x, nextY, PLAYER_RADIUS)) p.y = nextY;
-    else p.vy = 0;
+    else {
+      p.vy = 0;
+      blockedMoveFeedback = .24;
+      blockedMoveAngle = p.facing;
+    }
+    if ((p.x === PLAYER_RADIUS && p.vx < 0) || (p.x === game.world.width - PLAYER_RADIUS && p.vx > 0) ||
+        (p.y === PLAYER_RADIUS && p.vy < 0) || (p.y === game.world.height - PLAYER_RADIUS && p.vy > 0)) {
+      blockedMoveFeedback = .24;
+      blockedMoveAngle = p.facing;
+    }
     if (p.x === PLAYER_RADIUS || p.x === game.world.width - PLAYER_RADIUS) p.vx = 0;
     if (p.y === PLAYER_RADIUS || p.y === game.world.height - PLAYER_RADIUS) p.vy = 0;
 
@@ -4022,6 +4039,8 @@
     drawLightningStorm();
     drawLastPowerSource();
     drawFinalRestoration();
+    drawWorldWallEdges();
+    drawRouteGuidance();
     drawDoors();
     drawExit();
     drawItems();
@@ -4036,13 +4055,16 @@
     drawLightGlowEffects();
     drawLightMotes();
     drawVisiblePlayer();
+    drawEnemyAwareness();
+    drawBlockedMoveFeedback();
+    drawNavigationIndicator();
     drawStormRain();
     drawVignette();
   }
   function drawFloor() {
     const palette = LEVELS[game.levelIndex].palette;
     ctx.fillStyle = palette[0]; ctx.fillRect(0, 0, game.world.width, game.world.height);
-    ctx.strokeStyle = "rgba(131,164,203,.075)"; ctx.lineWidth = 1;
+    ctx.strokeStyle = "rgba(150,187,224,.11)"; ctx.lineWidth = 1;
     for (let x = 0; x <= game.world.width; x += 80) {
       ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, game.world.height); ctx.stroke();
     }
@@ -4071,6 +4093,88 @@
         eraseDarkness(point.x - c.x, point.y - c.y, 115, .82);
       }
     }
+  }
+  function drawWorldWallEdges() {
+    ctx.save();
+    for (const wall of game.walls) {
+      if (wall.w < 4 || wall.h < 4) continue;
+      ctx.shadowColor = "#79cfff";
+      ctx.shadowBlur = 10;
+      ctx.strokeStyle = "rgba(130,205,244,.78)";
+      ctx.lineWidth = 2.5;
+      ctx.strokeRect(wall.x + 1.5, wall.y + 1.5, wall.w - 3, wall.h - 3);
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = "rgba(4,10,20,.82)";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(wall.x + 5, wall.y + 5, wall.w - 10, wall.h - 10);
+      ctx.fillStyle = "rgba(183,225,249,.78)";
+      const points = [
+        [wall.x + 3, wall.y + 3],
+        [wall.x + wall.w - 3, wall.y + 3],
+        [wall.x + 3, wall.y + wall.h - 3],
+        [wall.x + wall.w - 3, wall.y + wall.h - 3]
+      ];
+      for (const [x, y] of points) {
+        ctx.beginPath();
+        ctx.arc(x, y, 2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
+  function getNavigationTarget() {
+    if (!game.player) return null;
+    const mission = $("objective-text").textContent.toLowerCase();
+    if (game.exit && (game.exit.unlocked || mission.includes("exit"))) {
+      return { x: game.exit.x, y: game.exit.y, kind: "exit", label: "EXIT", color: "#78f0cf" };
+    }
+    if (mission.includes("terminal")) {
+      const terminal = game.levelIndex === 6
+        ? game.undergroundTerminals.find((item) => !item.active)
+        : game.levelIndex === 9 ? game.finalTerminals[game.finalTerminalCount] : null;
+      if (terminal) return { x: terminal.x, y: terminal.y, kind: "terminal", label: "TERMINAL", color: "#c5a5ff" };
+    }
+    if (mission.includes("breaker")) {
+      const breaker = game.stormBreakers.find((item) => !item.active);
+      if (breaker) return { x: breaker.x, y: breaker.y, kind: "breaker", label: "BREAKER", color: "#79e9ed" };
+    }
+    if (mission.includes("central control") && game.coreControl && !game.coreControl.active) {
+      return { x: game.coreControl.x, y: game.coreControl.y, kind: "control", label: "CONTROL", color: "#c5a5ff" };
+    }
+    if (mission.includes("node") && game.levelIndex === 8) {
+      const node = game.coreNodes[game.coreNodeSequence[game.coreNodeStep]];
+      if (node) return { x: node.x, y: node.y, kind: "node", label: "NODE", color: "#78dfff" };
+    }
+    if (mission.includes("generator")) {
+      const generator = game.generators.find((item) => !item.repaired);
+      if (generator) return { x: generator.x, y: generator.y, kind: "generator", label: "GENERATOR", color: "#ffd779" };
+    }
+    return null;
+  }
+  function drawRouteGuidance() {
+    const target = getNavigationTarget();
+    if (!target) return;
+    const dx = target.x - game.player.x, dy = target.y - game.player.y;
+    const length = Math.hypot(dx, dy);
+    if (length < 100) return;
+    const approachDistance = target.kind === "generator" ? 70 : target.kind === "exit" ? 0 : 45;
+    const endX = target.x - dx / length * approachDistance;
+    const endY = target.y - dy / length * approachDistance;
+    if (!hasClearEnemyPath(game.player.x, game.player.y, endX, endY)) return;
+    ctx.save();
+    ctx.globalAlpha = .38;
+    ctx.strokeStyle = target.color;
+    ctx.shadowColor = target.color;
+    ctx.shadowBlur = 8;
+    ctx.lineWidth = 2.5;
+    ctx.lineCap = "round";
+    ctx.setLineDash([5, 15]);
+    ctx.lineDashOffset = -game.time * 18;
+    ctx.beginPath();
+    ctx.moveTo(game.player.x, game.player.y);
+    ctx.lineTo(endX, endY);
+    ctx.stroke();
+    ctx.restore();
   }
   function drawFloodedWater() {
     if (game.levelIndex !== 4) return;
@@ -4471,6 +4575,7 @@
       const color = terminal.active ? "#70e6d0" : "#b794ff";
       ctx.save();
       ctx.translate(terminal.x, terminal.y);
+      ctx.scale(1.14, 1.14);
       ctx.scale(1 + Math.sin(terminal.pulse) * .1, 1 + Math.sin(terminal.pulse) * .1);
       ctx.fillStyle = "rgba(7,15,28,.95)";
       roundedRect(-21, -19, 42, 38, 6); ctx.fill();
@@ -4870,6 +4975,7 @@
       const pulse = .65 + Math.sin(game.time * 4 + node.pulse) * .2;
       ctx.save();
       ctx.translate(node.x, node.y);
+      ctx.scale(1.16, 1.16);
       ctx.shadowColor = color;
       ctx.shadowBlur = active || current ? 22 : 9;
       ctx.fillStyle = active ? color : "rgba(10,18,34,.94)";
@@ -5118,6 +5224,7 @@
       const color = terminal.active ? "#70f1db" : "#67cfff";
       ctx.save();
       ctx.translate(terminal.x, terminal.y);
+      ctx.scale(1.1, 1.1);
       ctx.fillStyle = "rgba(6,14,30,.96)";
       roundedRect(-31, -34, 62, 68, 7); ctx.fill();
       ctx.strokeStyle = color; ctx.lineWidth = 2;
@@ -5695,12 +5802,12 @@
   }
   function drawStationLabel(x, y, text, color) {
     ctx.save();
-    ctx.font = "bold 10px 'DM Mono', monospace";
+    ctx.font = "bold 11px 'DM Mono', monospace";
     ctx.textAlign = "center"; ctx.textBaseline = "middle";
-    const width = ctx.measureText(text).width + 16;
+    const width = ctx.measureText(text).width + 20;
     ctx.fillStyle = "rgba(8,15,28,.84)";
-    roundedRect(x - width / 2, y - 10, width, 20, 6); ctx.fill();
-    ctx.strokeStyle = `${color}66`; ctx.lineWidth = 1; ctx.stroke();
+    roundedRect(x - width / 2, y - 11, width, 22, 6); ctx.fill();
+    ctx.strokeStyle = `${color}88`; ctx.lineWidth = 1.25; ctx.stroke();
     ctx.fillStyle = color; ctx.fillText(text, x, y);
     ctx.restore();
   }
@@ -5708,18 +5815,25 @@
     const exit = game.exit;
     if (!exit) return;
     const { x, y, door, unlocked } = exit;
+    const color = unlocked ? "#70e8c7" : "#ffd779";
+    const doorX = door.x + door.w / 2, doorY = door.y + door.h / 2;
     ctx.save();
-    ctx.fillStyle = unlocked ? "rgba(91,230,196,.14)" : "rgba(255,199,97,.1)";
-    ctx.fillRect(door.x - 3, door.y - 3, door.w + 6, door.h + 6);
-    ctx.strokeStyle = unlocked ? "#70e8c7" : "#ffd779";
-    ctx.shadowColor = ctx.strokeStyle; ctx.shadowBlur = unlocked ? 18 : 8;
-    ctx.lineWidth = 2; ctx.strokeRect(door.x + 2, door.y + 2, door.w - 4, door.h - 4);
+    ctx.fillStyle = unlocked ? "rgba(91,230,196,.22)" : "rgba(255,199,97,.17)";
+    ctx.fillRect(door.x - 5, door.y - 5, door.w + 10, door.h + 10);
+    ctx.strokeStyle = color;
+    ctx.shadowColor = color; ctx.shadowBlur = unlocked ? 24 : 15;
+    ctx.lineWidth = 3.5; ctx.strokeRect(door.x + 1.5, door.y + 1.5, door.w - 3, door.h - 3);
     ctx.shadowBlur = 0;
-    ctx.fillStyle = unlocked ? "#7ce9cb" : "#ffd779";
-    ctx.beginPath(); ctx.arc(door.x + door.w / 2, door.y + door.h / 2, 3 + Math.sin(game.time * 4) * .7, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = unlocked ? "rgba(79,222,188,.18)" : "rgba(255,205,111,.14)";
-    ctx.beginPath(); ctx.arc(x, y, 27 + Math.sin(game.time * 3) * 3, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.setLineDash([5, 7]); ctx.lineDashOffset = -game.time * 12;
+    ctx.beginPath(); ctx.moveTo(doorX, doorY); ctx.lineTo(x, y); ctx.stroke(); ctx.setLineDash([]);
+    ctx.fillStyle = unlocked ? "#aaffdf" : "#fff0bc";
+    ctx.beginPath(); ctx.arc(doorX, doorY, 5 + Math.sin(game.time * 4), 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = unlocked ? "rgba(79,222,188,.22)" : "rgba(255,205,111,.2)";
+    ctx.beginPath(); ctx.arc(x, y, 34 + Math.sin(game.time * 3) * 4, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.shadowColor = color; ctx.shadowBlur = 15;
+    ctx.beginPath(); ctx.arc(x, y, 39 + Math.sin(game.time * 3) * 4, 0, Math.PI * 2); ctx.stroke();
     ctx.restore();
+    drawStationLabel(x, y - 48, unlocked ? "EXIT · OPEN" : "EXIT · LOCKED", color);
   }
   function drawDecor() {
     const palette = LEVELS[game.levelIndex].palette;
@@ -5742,10 +5856,14 @@
   function drawObstacles() {
     for (const o of game.obstacles) {
       ctx.fillStyle = "rgba(0,0,0,.24)"; ctx.fillRect(o.x + 5, o.y + 7, o.w, o.h);
-      ctx.fillStyle = "#1d2a3e"; ctx.fillRect(o.x, o.y, o.w, o.h);
-      ctx.strokeStyle = "rgba(132,166,208,.26)"; ctx.lineWidth = 2; ctx.strokeRect(o.x + 1, o.y + 1, o.w - 2, o.h - 2);
-      ctx.fillStyle = "rgba(123,158,198,.17)"; ctx.fillRect(o.x + 5, o.y + 6, o.w - 10, 3);
-      ctx.strokeStyle = "rgba(123,158,198,.12)"; ctx.lineWidth = 1;
+      const surface = ctx.createLinearGradient(o.x, o.y, o.x + o.w, o.y + o.h);
+      surface.addColorStop(0, "#354c63"); surface.addColorStop(1, "#1a293d");
+      ctx.shadowColor = "rgba(101,188,234,.3)"; ctx.shadowBlur = 9;
+      ctx.fillStyle = surface; ctx.fillRect(o.x, o.y, o.w, o.h);
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = "rgba(155,207,237,.72)"; ctx.lineWidth = 2; ctx.strokeRect(o.x + 1, o.y + 1, o.w - 2, o.h - 2);
+      ctx.fillStyle = "rgba(176,216,239,.35)"; ctx.fillRect(o.x + 5, o.y + 6, o.w - 10, 3);
+      ctx.strokeStyle = "rgba(160,198,226,.24)"; ctx.lineWidth = 1;
       for (let x = o.x + 17; x < o.x + o.w - 8; x += 23) { ctx.beginPath(); ctx.moveTo(x, o.y + 10); ctx.lineTo(x, o.y + o.h - 8); ctx.stroke(); }
     }
   }
@@ -5758,6 +5876,7 @@
       const pulse = .9 + Math.sin(item.bob * 1.7) * .1;
       ctx.globalAlpha = item.hidden ? .62 : .18; ctx.fillStyle = color; ctx.beginPath(); ctx.arc(0, 0, 25 * pulse, 0, Math.PI * 2); ctx.fill();
       ctx.globalAlpha = item.hidden ? .78 : .95; ctx.shadowColor = color; ctx.shadowBlur = item.hidden ? 7 : 14;
+      ctx.scale(1.16, 1.16);
       if (item.type === "kit") {
         ctx.fillStyle = "#203d57"; roundedRect(-12, -10, 24, 20, 4); ctx.fill();
         ctx.strokeStyle = color; ctx.lineWidth = 2; roundedRect(-12, -10, 24, 20, 4); ctx.stroke();
@@ -5798,20 +5917,20 @@
       ctx.translate(door.x, door.y);
       if (door.locked) {
         const accessColor = game.levelIndex === 9 ? "#76dfff" : "#ffd46e";
-        ctx.shadowColor = accessColor; ctx.shadowBlur = 18;
+        ctx.shadowColor = accessColor; ctx.shadowBlur = 22;
         ctx.fillStyle = "#29263a"; ctx.fillRect(0, 0, door.w, door.h);
-        ctx.strokeStyle = accessColor; ctx.lineWidth = 2; ctx.strokeRect(1, 1, door.w - 2, door.h - 2);
+        ctx.strokeStyle = accessColor; ctx.lineWidth = 3; ctx.strokeRect(1.5, 1.5, door.w - 3, door.h - 3);
         ctx.shadowBlur = 0; ctx.fillStyle = accessColor; ctx.fillRect(6, 14, door.w - 12, 4);
-        ctx.fillStyle = "#fff0bc"; ctx.beginPath(); ctx.arc(door.w / 2, door.h / 2, 5, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = "#fff4d1"; ctx.beginPath(); ctx.arc(door.w / 2, door.h / 2, 6, 0, Math.PI * 2); ctx.fill();
         const accessCode = game.levelIndex === 8
           ? door.requiresCoreStabilized ? "CORE" : `P${door.coreSections}`
           : game.levelIndex === 9 && door.requiresTerminals ? `T${door.requiresTerminals}`
             : "ACCESS";
-        ctx.fillStyle = "#a9b5ca"; ctx.font = door.w < 40 ? "7px monospace" : "8px monospace";
+        ctx.fillStyle = "#d8e7f8"; ctx.font = door.w < 40 ? "8px monospace" : "9px monospace";
         ctx.textAlign = "center"; ctx.fillText(accessCode, door.w / 2, door.h - 12);
       } else {
         ctx.fillStyle = "rgba(100,224,195,.14)"; ctx.fillRect(0, 0, door.w, door.h);
-        ctx.strokeStyle = "rgba(100,224,195,.5)"; ctx.lineWidth = 2; ctx.strokeRect(1, 1, door.w - 2, door.h - 2);
+        ctx.strokeStyle = "rgba(112,245,210,.8)"; ctx.lineWidth = 3; ctx.strokeRect(1.5, 1.5, door.w - 3, door.h - 3);
       }
       ctx.restore();
     }
@@ -5824,6 +5943,7 @@
       const pulse = 1 + Math.sin(g.pulse) * .1;
       const repairing = game.state === "repairing" && game.repair && game.repair.generator === g;
       ctx.save(); ctx.translate(g.x, g.y);
+      ctx.scale(1.13, 1.13);
       if (repairing) {
         ctx.strokeStyle = "rgba(110,220,255,.82)";
         ctx.lineWidth = 2;
@@ -5881,8 +6001,8 @@
       const wobble = Math.sin(e.phase * 2) * 4;
       const color = e.state === "retreat" ? "#66dcff" : e.state === "chase" ? "#ff607b" :
         e.state === "investigate" || e.state === "search" ? "#ffc86b" : e.kind === "wisp" ? "#54e8ff" : "#b47cff";
-      ctx.save(); ctx.translate(e.x, e.y); ctx.scale(e.sizeScale || 1, e.sizeScale || 1);
-      ctx.globalAlpha = e.state === "retreat" ? .2 : .16 + Math.sin(e.phase * 3) * .04;
+      ctx.save(); ctx.translate(e.x, e.y); ctx.scale((e.sizeScale || 1) * 1.14, (e.sizeScale || 1) * 1.14);
+      ctx.globalAlpha = e.state === "retreat" ? .3 : .24 + Math.sin(e.phase * 3) * .05;
       ctx.fillStyle = color; ctx.shadowColor = color; ctx.shadowBlur = 22;
       ctx.beginPath(); ctx.ellipse(0, 2, 23 + Math.sin(e.phase) * 2, 29 + wobble, 0, 0, Math.PI * 2); ctx.fill();
       ctx.shadowBlur = 0; ctx.globalAlpha = .9;
@@ -5918,6 +6038,7 @@
     const p = game.player;
     if (!p || p.hidden) return;
     ctx.save(); ctx.translate(p.x, p.y);
+    ctx.scale(1.13, 1.13);
     const moving = Math.hypot(p.vx, p.vy) > 8;
     const stride = moving ? Math.sin(p.walk) * 3 : 0;
     const bob = moving ? Math.abs(Math.sin(p.walk * 0.5)) * 1.2 : Math.sin(game.time * 2.2) * 0.45;
@@ -6322,6 +6443,100 @@
     ctx.save();
     ctx.translate(-game.camera.x, -game.camera.y);
     drawPlayer();
+    ctx.restore();
+  }
+  function drawEnemyAwareness() {
+    if (!game.player || game.player.hidden) return;
+    for (const enemy of game.enemies) {
+      if (distance(enemy, game.player) > 260 || !hasClearEnemySight(enemy, game.player)) continue;
+      const color = enemy.state === "chase" ? "#ff607b" :
+        enemy.state === "retreat" ? "#66dcff" : "#ffd077";
+      const x = enemy.x - game.camera.x, y = enemy.y - game.camera.y;
+      const pulse = 1 + Math.sin(enemy.phase * 2) * .08;
+      ctx.save();
+      ctx.globalAlpha = .68;
+      ctx.strokeStyle = color;
+      ctx.shadowColor = color;
+      ctx.shadowBlur = 12;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(x, y, 34 * pulse, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(x - 5, y - 3, 2.5, 0, Math.PI * 2);
+      ctx.arc(x + 5, y - 3, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+  function drawBlockedMoveFeedback() {
+    if (!game.player || game.player.hidden || blockedMoveFeedback <= 0) return;
+    const alpha = clamp(blockedMoveFeedback / .24, 0, 1);
+    ctx.save();
+    ctx.translate(game.player.x - game.camera.x, game.player.y - game.camera.y);
+    ctx.rotate(blockedMoveAngle);
+    ctx.globalAlpha = alpha;
+    ctx.strokeStyle = "#ffb76d";
+    ctx.shadowColor = "#ff8c63";
+    ctx.shadowBlur = 14;
+    ctx.lineWidth = 3;
+    ctx.lineCap = "round";
+    for (let index = 0; index < 3; index++) {
+      const x = 20 + index * 6;
+      ctx.beginPath();
+      ctx.moveTo(x, -8);
+      ctx.lineTo(x + 4, 0);
+      ctx.lineTo(x, 8);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+  function drawNavigationIndicator() {
+    const target = getNavigationTarget();
+    if (!target) return;
+    const width = canvas.width, height = canvas.height;
+    const targetX = target.x - game.camera.x, targetY = target.y - game.camera.y;
+    const inset = Math.min(42, Math.min(width, height) * .18);
+    if (targetX >= inset && targetX <= width - inset && targetY >= inset && targetY <= height - inset) return;
+    const dx = targetX - width / 2, dy = targetY - height / 2;
+    const edgeX = Math.max(1, width / 2 - inset), edgeY = Math.max(1, height / 2 - inset);
+    const scale = Math.min(
+      Math.abs(dx) > 0 ? edgeX / Math.abs(dx) : Infinity,
+      Math.abs(dy) > 0 ? edgeY / Math.abs(dy) : Infinity
+    );
+    const x = width / 2 + dx * scale, y = height / 2 + dy * scale;
+    const angle = Math.atan2(dy, dx);
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(angle);
+    ctx.fillStyle = "rgba(5,12,24,.9)";
+    ctx.beginPath();
+    ctx.arc(0, 0, 19, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = target.color;
+    ctx.shadowColor = target.color;
+    ctx.shadowBlur = 12;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, 0, 17, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = target.color;
+    ctx.beginPath();
+    ctx.moveTo(12, 0);
+    ctx.lineTo(-7, -7);
+    ctx.lineTo(-4, 0);
+    ctx.lineTo(-7, 7);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+    ctx.save();
+    ctx.fillStyle = target.color;
+    ctx.font = "bold 9px 'DM Mono', monospace";
+    ctx.textAlign = "center";
+    ctx.shadowColor = "#050b15";
+    ctx.shadowBlur = 5;
+    ctx.fillText(target.label, x, clamp(y + 31, 12, height - 8));
     ctx.restore();
   }
   function drawVignette() {
